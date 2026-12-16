@@ -10,10 +10,7 @@ function safeFileName(name, ext) {
   return `${base}.${ext}`;
 }
 
-/**
- * GET /download/:id streams the original uploaded file through the service,
- * so users never need to reach MinIO (port 9000) directly.
- */
+
 async function downloadReport(req, res) {
   try {
     const { id } = req.params;

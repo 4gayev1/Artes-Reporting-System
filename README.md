@@ -44,7 +44,6 @@ It allows uploading, storing, filtering, and previewing **HTML** and **Allure** 
 - 🔍 Advanced filtering
 - 🗑️ Delete single or multiple reports
 - 🐳 Fully Dockerized (Backend, UI, DB, Storage)
-- 📦 Multi GB Allure reports: streamed upload, extracted once, fast to open
 - 📡 **Live runs**: watch Artes and Artes Mobile tests while they run
 
 ---
@@ -60,21 +59,6 @@ Upload a single `.html` file and view it directly in the browser.
 1. Generate Allure report (`allure generate`)
 2. Zip the generated `allure-report` folder (or use npx artes -r --zip option to auto zip)
 3. Upload the ZIP file via **UI** or **API**
-
----
-
-## 📦 Large Reports
-
-Reports of several GB upload and open without extra setup. Nothing is held in memory:
-
-- Uploads are streamed to disk and then to MinIO (multipart)
-- Each report is extracted **once**, on upload, into the `reports_data` volume
-- Opening a report serves those files directly (gzip and range requests)
-- Reports uploaded with an older version are restored from MinIO the first time they are opened
-
-Artes and Artes Mobile use `PUT /report/stream` automatically. The old `POST /report` still works.
-
-> A single file HTML report (`--singleFileReport`) of several hundred MB still has to be parsed by the browser as one document. Use the zipped report for very large runs.
 
 ---
 
@@ -102,58 +86,6 @@ npx artes --live --reporterURL "http://your-server/api/report"
 - Several runs at once are fine. Each run has its own card and its own counts
 - Live only shows running tests. A run leaves it as soon as it ends, and its live data is deleted once the report is uploaded
 - A run with no activity for 15 minutes is marked as stopped and leaves the Live screen
-
----
-
-## 🔁 CI/CD
-
-The only change to an existing pipeline is the `--live` flag. Use the full upload URL (`http://your-server/api/report`) as `--reporterURL`.
-
-### GitHub Actions
-
-```yaml
-jobs:
-  e2e:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 20 }
-      - run: npm ci
-      - run: >
-          npx artes --live
-          --reporterURL "${{ secrets.ARTES_REPORTER_URL }}"
-          --projectName "shop web" --projectType "Regression"
-          --reportName "e2e #${{ github.run_number }}"
-```
-
-### GitLab CI
-
-```yaml
-e2e:
-  image: node:20
-  script:
-    - npm ci
-    - npx artes --live
-      --reporterURL "$ARTES_REPORTER_URL"
-      --projectName "shop web" --projectType "Regression"
-      --reportName "e2e #$CI_PIPELINE_ID"
-```
-
-### Jenkins
-
-```groovy
-sh '''
-  npx artes --live \
-    --reporterURL "$ARTES_REPORTER_URL" \
-    --projectName "shop web" --projectType "Regression" \
-    --reportName "e2e #$BUILD_NUMBER"
-'''
-```
-
-### Parallel jobs
-
-Run the same command in each parallel job (matrix, shards, several devices). Every job creates its own live run and its own final report. Give each one a different `--reportName` so they are easy to tell apart.
 
 ---
 
@@ -305,60 +237,6 @@ POST /report
 | type                 | ❌        | Report type (`ui`, `api`, etc.), default: `unknown`                           |
 | project              | ❌        | Project name, default: `unknown`                                              |
 
-
----
-
-### Download Report
-
-```http
-GET /download/:id
-```
-
-Downloads the original uploaded file (`.zip` or `.html`), saved as `<report name>.zip`. The file is streamed through the service, so MinIO's port does not need to be reachable by users.
-
----
-
-### Running behind https
-
-Put the reporting system behind any https proxy (load balancer, ingress, another nginx) and send traffic to port 80. Links in the UI and in API answers use the address users see, for example `https://ars.example.com/api/preview/<id>`, as long as the proxy sets the standard `X-Forwarded-Proto` and `X-Forwarded-Host` headers. Most proxies do this by default. Nothing needs to be configured in the reporting system.
-
----
-
-### Upload Report (streaming, any size)
-
-```http
-PUT /report/stream?name=my-report&project=web&type=ui&ext=zip
-```
-
-**Content-Type:** `application/octet-stream` (the raw file is the body)
-
-| Query Param          | Required | Description                                              |
-| -------------------- | -------- | -------------------------------------------------------- |
-| name                 | ✅       | Report name                                              |
-| ext                  | ❌       | `zip` (default) or `html`                                |
-| type                 | ❌       | Report type, default: `unknown`                          |
-| project              | ❌       | Project name, default: `unknown`                         |
-| live_id              | ❌       | Id of a live run. The run leaves Live and points to this report |
-| failed, passed, ...  | ❌       | Counts for `html` files. Allure zips carry their own     |
-
-Returns the same JSON as `POST /report`.
-
----
-
-### Live Runs
-
-| Request                              | Description                                                     |
-| ------------------------------------ | --------------------------------------------------------------- |
-| `POST /live`                         | Start a run. Body: `{ "name", "project", "type" }`, returns `id` and `live_url` |
-| `PUT /live/:id/files/:name`          | Send one allure result or attachment file (raw body)            |
-| `POST /live/:id/finish`              | End the run. Body: `{ "status": "finished" }` or `"aborted"`      |
-| `GET /live`                          | Runs that are running now                                       |
-| `GET /live/:id`                      | One run with all its tests so far                               |
-| `GET /live/:id/files/:name`          | Screenshot, video or other attachment of a run                  |
-| `GET /live/stream`                   | Server sent events: `run`, `counts`, `removed`                  |
-| `GET /live/:id/events`               | Server sent events: `snapshot`, `test`, `finished`, `report`     |
-| `DELETE /live/:id`                   | Remove a run                                                    |
-
 ---
 
 ### Upload Logo
@@ -458,7 +336,7 @@ services:
       - db_data:/var/lib/postgresql/data
 
   minio:
-    image: chainguard/minio # minio/minio is no longer published on Docker Hub
+    image: chainguard/minio 
     user: root
     restart: unless-stopped
     command: server /data --console-address ":9001"

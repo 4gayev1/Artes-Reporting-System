@@ -12,10 +12,7 @@ const { reportLink, downloadLink } = require("../lib/publicUrl");
 
 const ALLOWED_EXT = new Set(["zip", "html", "htm"]);
 
-/**
- * Shared by the multipart (browser/old clients) and raw stream (new clients)
- * endpoints. `filePath` is already on disk, nothing is held in memory.
- */
+
 async function ingest(req, { filePath, ext, fields }) {
   const {
     type,
@@ -65,7 +62,6 @@ async function ingest(req, { filePath, ext, fields }) {
     }
 
     const objectName = `${t}/${proj}/${name}-${date}.${ext}`;
-    // fPutObject streams the file from disk using multipart upload.
     await minioClient.fPutObject("artes-reports", objectName, filePath, {
       "Content-Type":
         ext === "zip" ? "application/zip" : "text/html; charset=utf-8",
@@ -122,7 +118,6 @@ async function ingest(req, { filePath, ext, fields }) {
   }
 }
 
-// POST /report  (multipart, kept for the UI and older Artes versions)
 async function uploadReport(req, res) {
   const file = req.file;
   try {
@@ -148,7 +143,6 @@ async function uploadReport(req, res) {
   }
 }
 
-// PUT /report/stream?name=...&ext=zip  (raw body, no multipart parsing)
 async function uploadReportStream(req, res) {
   const q = req.query;
   const ext = String(q.ext || "zip").toLowerCase();
