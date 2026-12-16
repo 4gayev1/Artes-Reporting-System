@@ -3,7 +3,7 @@ const path = require("path");
 const { pipeline } = require("stream/promises");
 const { v4: uuidv4 } = require("uuid");
 const pool = require("../db/db");
-const { minioClient, MinioConf } = require("../minioClient");
+const { minioClient, MinioConf, whenMinioReady } = require("../minioClient");
 const { materialize } = require("../lib/reportFiles");
 const { readAllureMeta } = require("../lib/allureMeta");
 const { dirs, rmQuiet } = require("../lib/storage");
@@ -62,6 +62,7 @@ async function ingest(req, { filePath, ext, fields }) {
     }
 
     const objectName = `${t}/${proj}/${name}-${date}.${ext}`;
+    await whenMinioReady();
     await minioClient.fPutObject("artes-reports", objectName, filePath, {
       "Content-Type":
         ext === "zip" ? "application/zip" : "text/html; charset=utf-8",

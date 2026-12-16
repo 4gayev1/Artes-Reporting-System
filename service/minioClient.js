@@ -10,6 +10,8 @@ const MinioConf = {
 
 const minioClient = new Minio.Client(MinioConf);
 
+const REPORTS_BUCKET = "artes-reports";
+
 const bucketPolicy = {
   Version: "2012-10-17",
   Statement: [
@@ -17,40 +19,50 @@ const bucketPolicy = {
       Effect: "Allow",
       Principal: { AWS: ["*"] },
       Action: ["s3:GetObject"],
-      Resource: ["arn:aws:s3:::artes-reports/*"],
+      Resource: [`arn:aws:s3:::${REPORTS_BUCKET}/*`],
     },
   ],
 };
 
-async function ensureBucket() {
-  const bucket = "artes-reports";
-  const exists = await minioClient.bucketExists(bucket);
-  if (!exists) {
-    console.log(`Bucket "${bucket}" does not exist. Creating...`);
-    await minioClient.makeBucket(bucket);
-    console.log(`Bucket "${bucket}" created`);
-  } else {
-    console.log(`Bucket "${bucket}" exists`);
-  }
+let ready = null;
 
-  await minioClient.setBucketPolicy(
-    "artes-reports",
-    JSON.stringify(bucketPolicy),
-  );
-  console.log(`Bucket policy applied for "${bucket}"`);
+/**
+ * Resolves once MinIO answers and the reports bucket exists. On a fresh
+ * install MinIO can need a while to start, so this keeps trying (every 3 s,
+ * up to 10 minutes). Callers that run later get the same promise. If it gives
+ * up, the next caller starts a new attempt.
+ */
+function whenMinioReady() {
+  if (!ready) {
+    ready = (async () => {
+      const until = Date.now() + 10 * 60 * 1000;
+      let logged = false;
+      for (;;) {
+        try {
+          if (!(await minioClient.bucketExists(REPORTS_BUCKET))) {
+            await minioClient.makeBucket(REPORTS_BUCKET);
+            console.log(`Bucket "${REPORTS_BUCKET}" created`);
+          }
+          await minioClient.setBucketPolicy(REPORTS_BUCKET, JSON.stringify(bucketPolicy));
+          console.log("MinIO ready");
+          return;
+        } catch (err) {
+          if (Date.now() > until) throw err;
+          if (!logged) {
+            console.log(`Waiting for MinIO (${err.code || err.message})...`);
+            logged = true;
+          }
+          await new Promise((r) => setTimeout(r, 3000));
+        }
+      }
+    })().catch((err) => {
+      ready = null;
+      throw err;
+    });
+  }
+  return ready;
 }
 
-// MinIO may still be starting when the service boots, so retry for a while.
-(async () => {
-  for (let i = 1; i <= 30; i++) {
-    try {
-      await ensureBucket();
-      return;
-    } catch (err) {
-      if (i === 30) return console.error(err);
-      await new Promise((r) => setTimeout(r, 2000));
-    }
-  }
-})();
+whenMinioReady().catch((err) => console.error("MinIO not reachable:", err.message));
 
-module.exports = { minioClient, MinioConf };
+module.exports = { minioClient, MinioConf, whenMinioReady, REPORTS_BUCKET };
