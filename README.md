@@ -88,7 +88,8 @@ npx artes -r --zip --live --uploadReport --reporterURL "http://your-server/api/r
 
 - `--live` needs `--reporterURL`. If the server cannot be reached the tests run normally
 - Evidence follows the same rules as the final report. Screenshots, videos and traces appear for failed tests, and for passed tests too when Artes runs with `--reportSuccess`. Traces need `--reportWithTrace` (`-rwt`)
-- Screenshots and videos are shown inline. A Playwright trace is offered as a download, with a link to the hosted trace viewer when the server is on `https` or `localhost`, and `npx playwright show-trace trace.zip` works anywhere
+- Click a screenshot, video or trace to open it in a viewer on the same page. Arrow keys move between the attachments of a test, Esc closes it
+- Traces open in the Playwright trace viewer, which is built into the UI image (no internet access needed). Browsers only run it on `https` or `localhost`. On plain `http` the viewer offers the download and `npx playwright show-trace trace.zip`
 - Several runs at once are fine. Each run has its own card and its own counts
 - A run with no activity for 15 minutes is marked as stopped. Runs are removed 24 hours after they end
 

@@ -1,9 +1,7 @@
 import { Link } from "react-router-dom";
-import { FiTrash2 } from "react-icons/fi";
 import PageShell from "../components/PageShell";
 import { Card, Code, Counts, Empty, RunStatus, StatusBar, useColors } from "../components/LiveParts";
 import { useLiveRuns } from "../lib/liveRuns";
-import { deleteLiveRun } from "../api";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 
@@ -56,26 +54,6 @@ export default function LivePage() {
               <p style={{ margin: 0, fontSize: 14, color: t.txtMut }}>
                 {run.counts?.total ?? 0} tests so far, started {dayjs(run.started_at).fromNow()}
               </p>
-              {run.status !== "running" && (
-                <button
-                  onClick={() => deleteLiveRun(run.id).catch(() => {})}
-                  aria-label={`Remove ${run.name}`}
-                  title="Remove"
-                  style={{
-                    position: "relative",
-                    alignSelf: "flex-end",
-                    width: 36,
-                    height: 36,
-                    borderRadius: 10,
-                    border: `1.5px solid ${t.bdr}`,
-                    background: t.inputBg,
-                    color: t.txtSub,
-                    cursor: "pointer",
-                  }}
-                >
-                  <FiTrash2 size={15} />
-                </button>
-              )}
             </Card>
           ))}
         </div>

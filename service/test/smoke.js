@@ -247,35 +247,34 @@ async function buildZip(file, mb) {
 
   // ---- 6. the real Artes client (set CLIENT_DIR to the Artes or artes-mobile folder) ----
   if (process.env.CLIENT_DIR) {
-    const c = process.env.CLIENT_DIR;
-    const { startLive } = require(path.join(c, "src/helper/controller/liveReporter"));
-    const { uploadReport } = require(path.join(c, "src/helper/controller/reportUploader"));
+    const { spawn } = require("child_process");
     const resultsDir = path.join(work, "client-results");
     fs.mkdirSync(resultsDir, { recursive: true });
-    const url = `http://127.0.0.1:${port}/report`;
-
-    const run = await startLive({ reporterURL: url, projectName: "web", projectType: "Artes", reportName: "client run", resultsDir });
-    ok(run && run.runId, "client creates a live run");
-
-    fs.writeFileSync(path.join(resultsDir, "c1-attachment.png"), "img");
-    fs.writeFileSync(path.join(resultsDir, "c1-result.json"), JSON.stringify({ uuid: "c1", name: "From client", status: "passed", start: 1, stop: 2, steps: [] }));
-    await new Promise((r) => setTimeout(r, 3000));
-    const mid = JSON.parse((await request(port, "GET", `/live/${run.runId}`)).body);
-    ok(mid.tests.some((x) => x.name === "From client"), "watcher process streams results while tests run");
-
-    fs.writeFileSync(path.join(resultsDir, "c2-result.json"), JSON.stringify({ uuid: "c2", name: "Written last", status: "failed", start: 3, stop: 4, steps: [] }));
-    await run.stop();
-    const end = JSON.parse((await request(port, "GET", `/live/${run.runId}`)).body);
-    ok(end.tests.length === 2, "final sweep on stop uploads the last results");
-
     const htmlPath = path.join(work, "client.html");
     fs.writeFileSync(htmlPath, "<html>client</html>");
-    const r = await uploadReport({ reporterURL: url, projectName: "web", projectType: "Artes", reportName: "client run", reportPath: htmlPath, liveRunId: run.runId });
-    ok(r.report && r.report.report_url, "client streams the final upload");
-    await run.finish();
+    const outFile = path.join(work, "client-out.json");
+    const url = `http://127.0.0.1:${port}/report`;
+
+    const child = spawn(process.execPath, [path.join(__dirname, "client-run.js"), process.env.CLIENT_DIR, url, resultsDir, htmlPath, outFile], { stdio: "inherit" });
+    const exited = new Promise((r) => child.on("exit", r));
+
+    // mid-run check, while the client is still writing results
+    while (!fs.existsSync(path.join(resultsDir, "mid.flag"))) await new Promise((r) => setTimeout(r, 200));
+    const live = JSON.parse((await request(port, "GET", "/live")).body).find((x) => x.name === "client run");
+    ok(Boolean(live), "client creates a live run");
+    const mid = live && JSON.parse((await request(port, "GET", `/live/${live.id}`)).body);
+    ok(mid && mid.tests.some((x) => x.name === "From client"), "watcher process streams results while tests run");
+
+    const code = await exited;
+    ok(code === 0, "client process (sync stop, upload, finish) exits cleanly");
+    const out = fs.existsSync(outFile) ? JSON.parse(fs.readFileSync(outFile, "utf8")) : {};
+    const end = JSON.parse((await request(port, "GET", `/live/${out.runId}`)).body);
+    ok(end.tests && end.tests.length === 2, "final sweep on stop uploads the last results");
+    ok(Boolean(out.reportUrl), "client streams the final upload");
     const after = JSON.parse((await request(port, "GET", "/live")).body);
-    ok(!after.some((x) => x.id === run.runId), "finished run with report stays out of the live list");
+    ok(!after.some((x) => x.id === out.runId), "finished run with report stays out of the live list");
   }
+
   server.close();
   fs.rmSync(work, { recursive: true, force: true });
   console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");

@@ -52,5 +52,5 @@ flowchart LR
 | Original zip or html | MinIO `artes-reports` | until the report is deleted |
 | Extracted report | `reports_data` volume | until the report is deleted, rebuilt from MinIO if missing |
 | Report metadata and counts | Postgres `reports`, `status` | until the report is deleted |
-| Live results and screenshots | `reports_data` volume (`live/`) | removed 1 minute after the final report arrives, or after 24 hours |
+| Live results, screenshots, videos, traces | `reports_data` volume (`live/`) | removed 24 hours after the run ends (the final report keeps its own copy) |
 | Live run list | Postgres `live_runs` | same as above |

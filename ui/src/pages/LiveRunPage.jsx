@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { FiAlertTriangle, FiArrowLeft, FiCheckCircle, FiChevronRight, FiExternalLink, FiMinusCircle, FiXCircle } from "react-icons/fi";
 import PageShell from "../components/PageShell";
 import { Card, Counts, Empty, RunStatus, STATUS_KEYS, STATUS_LABEL, StatusBar, passRate, useColors } from "../components/LiveParts";
-import { liveFileUrl } from "../api";
+import { EvidenceModal, EvidenceThumb } from "../components/Evidence";
 
 const ICON = { passed: FiCheckCircle, failed: FiXCircle, broken: FiAlertTriangle, skipped: FiMinusCircle, unknown: FiAlertTriangle };
 
@@ -42,63 +42,11 @@ function StatusIcon({ status, size = 16 }) {
   return <Icon size={size} color={colors[status] || colors.unknown} aria-label={STATUS_LABEL[status] || "Unknown"} style={{ flexShrink: 0 }} />;
 }
 
-const TRACE = "application/vnd.allure.playwright-trace";
-
-function Attachment({ runId, a }) {
-  const { t } = useColors();
-  const url = liveFileUrl(runId, a.source);
-  const abs = window.location.origin + url;
-  // the hosted trace viewer fetches the file from this browser, so it needs https or localhost
-  const canUseViewer = window.location.protocol === "https:" || window.location.hostname === "localhost";
-  const caption = <span style={{ display: "block", fontSize: 12, color: t.txtMut, marginBottom: 4 }}>{a.name}</span>;
-
-  if (a.type?.startsWith("image/")) {
-    return (
-      <figure style={{ margin: 0 }}>
-        {caption}
-        <a href={url} target="_blank" rel="noreferrer">
-          <img src={url} alt={a.name} loading="lazy" style={{ maxHeight: 280, maxWidth: "100%", borderRadius: 10, border: `1.5px solid ${t.bdr}` }} />
-        </a>
-      </figure>
-    );
-  }
-  if (a.type?.startsWith("video/")) {
-    return (
-      <figure style={{ margin: 0 }}>
-        {caption}
-        <video src={url} controls preload="none" aria-label={a.name} style={{ maxHeight: 280, maxWidth: "100%", borderRadius: 10 }} />
-      </figure>
-    );
-  }
-  if (a.type === TRACE) {
-    return (
-      <div style={{ border: `1.5px solid ${t.bdr}`, borderRadius: 10, padding: 12, fontSize: 14, display: "flex", flexDirection: "column", gap: 6 }}>
-        <b>Playwright trace</b>
-        <span style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
-          <a href={url} download style={{ color: t.acc }}>Download trace.zip</a>
-          {canUseViewer && (
-            <a href={`https://trace.playwright.dev/?trace=${encodeURIComponent(abs)}`} target="_blank" rel="noreferrer" style={{ color: t.acc }}>
-              Open in trace viewer
-            </a>
-          )}
-        </span>
-        <span style={{ color: t.txtMut, fontSize: 12 }}>
-          Or run <code>npx playwright show-trace trace.zip</code>. The final report also embeds it.
-        </span>
-      </div>
-    );
-  }
-  return (
-    <a href={url} target="_blank" rel="noreferrer" style={{ color: t.acc, fontSize: 14 }}>
-      {a.name}
-    </a>
-  );
-}
-
 function TestRow({ runId, test }) {
   const { t, status } = useColors();
   const failing = test.status === "failed" || test.status === "broken";
   const [open, setOpen] = useState(failing);
+  const [viewing, setViewing] = useState(null); // index into test.attachments
   const ms = test.start && test.stop ? test.stop - test.start : null;
 
   return (
@@ -137,7 +85,7 @@ function TestRow({ runId, test }) {
           {test.attachments.length > 0 && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-start" }}>
               {test.attachments.map((a, i) => (
-                <Attachment key={`${a.source}-${i}`} runId={runId} a={a} />
+                <EvidenceThumb key={`${a.source}-${i}`} runId={runId} a={a} onOpen={() => setViewing(i)} />
               ))}
             </div>
           )}
@@ -148,6 +96,9 @@ function TestRow({ runId, test }) {
             </details>
           )}
         </div>
+      )}
+      {viewing !== null && test.attachments[viewing] && (
+        <EvidenceModal runId={runId} items={test.attachments} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} />
       )}
     </li>
   );
@@ -205,7 +156,7 @@ export default function LiveRunPage() {
     return (
       <PageShell title="Run not found">
         {back}
-        <Empty title="This run is no longer available">Runs are removed once their final report is uploaded, or 24 hours after they end.</Empty>
+        <Empty title="This run is no longer available">Live runs and their screenshots, videos and traces are removed 24 hours after they end. The final report stays in Reports.</Empty>
       </PageShell>
     );
   }

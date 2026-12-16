@@ -12,6 +12,8 @@ const tests = new Map();
 // runId -> Map(testUuid -> attachments created in Before/After hooks)
 // allure-cucumberjs stores those in a separate *-container.json, not in the test result.
 const fixtures = new Map();
+// runId -> Map(testUuid -> { message, trace, name }) of a Before/After hook that failed
+const hookErrors = new Map();
 // runId -> Set(res)
 const runSubs = new Map();
 // Set(res) for the run list
@@ -76,7 +78,7 @@ function mergeAttachments(...lists) {
   return out.slice(0, 100);
 }
 
-function summarize(file, json, hookAttachments = []) {
+function summarize(file, json, hookAttachments = [], hookError = null) {
   const attachments = mergeAttachments(collectAttachments(json), hookAttachments);
 
   return {
@@ -88,8 +90,8 @@ function summarize(file, json, hookAttachments = []) {
     stop: json.stop || null,
     feature: labelValues(json.labels, "feature")[0] || labelValues(json.labels, "suite")[0] || null,
     tags: labelValues(json.labels, "tag"),
-    message: json.statusDetails?.message?.slice(0, 2000) || null,
-    trace: json.statusDetails?.trace?.slice(0, 4000) || null,
+    message: (json.statusDetails?.message || (hookError && `${hookError.name} hook failed: ${hookError.message}`))?.slice(0, 2000) || null,
+    trace: (json.statusDetails?.trace || hookError?.trace)?.slice(0, 4000) || null,
     steps: flattenSteps(json.steps),
     attachments,
   };
@@ -107,8 +109,18 @@ function counts(map) {
 /** Remember the attachments hooks created for each test of this container. */
 function readContainer(runId, container) {
   const atts = [];
-  for (const fx of [...(container.befores || []), ...(container.afters || [])]) {
-    collectAttachments(fx, atts);
+  let error = null;
+  for (const [kind, list] of [["Before", container.befores], ["After", container.afters]]) {
+    for (const fx of list || []) {
+      collectAttachments(fx, atts);
+      if (!error && (fx.status === "broken" || fx.status === "failed") && fx.statusDetails?.message) {
+        error = { name: kind, message: fx.statusDetails.message, trace: fx.statusDetails.trace };
+      }
+    }
+  }
+  if (error) {
+    if (!hookErrors.has(runId)) hookErrors.set(runId, new Map());
+    for (const child of container.children || []) hookErrors.get(runId).set(child, error);
   }
   if (!fixtures.has(runId)) fixtures.set(runId, new Map());
   const byTest = fixtures.get(runId);
@@ -135,7 +147,7 @@ function loadTests(runId) {
       if (!f.endsWith("-result.json")) continue;
       try {
         const json = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
-        const s = summarize(f, json, fixtures.get(runId)?.get(json.uuid));
+        const s = summarize(f, json, fixtures.get(runId)?.get(json.uuid), hookErrors.get(runId)?.get(json.uuid));
         map.set(s.uuid, s);
       } catch {
         /* partially written file, ignored */
@@ -249,6 +261,11 @@ async function onFile(runId, filename) {
       const known = map.get(child);
       if (!known) continue; // the result file arrives later and picks the attachments up
       known.attachments = mergeAttachments(known.attachments, fixtures.get(runId)?.get(child));
+      const err = hookErrors.get(runId)?.get(child);
+      if (err && !known.message) {
+        known.message = `${err.name} hook failed: ${err.message}`.slice(0, 2000);
+        known.trace = err.trace?.slice(0, 4000) || known.trace;
+      }
       publishRun(runId, "test", { test: known, counts: counts(map) });
     }
     return;
@@ -263,7 +280,7 @@ async function onFile(runId, filename) {
     return;
   }
   const map = loadTests(runId);
-  const s = summarize(filename, json, fixtures.get(runId)?.get(json.uuid));
+  const s = summarize(filename, json, fixtures.get(runId)?.get(json.uuid), hookErrors.get(runId)?.get(json.uuid));
   map.set(s.uuid, s);
   const c = counts(map);
   publishRun(runId, "test", { test: s, counts: c });
@@ -297,11 +314,12 @@ async function attachReport(liveId, reportId) {
   if (!rows.length) return;
   publishRun(liveId, "report", { report_id: reportId });
   publishList("removed", { id: liveId });
-  setTimeout(() => removeRunFiles(liveId), 60 * 1000).unref();
+  // the evidence stays viewable on the run page; housekeeping removes it after KEEP_HOURS
 }
 
 function removeRunFiles(id) {
   fixtures.delete(id);
+  hookErrors.delete(id);
   rmQuiet(liveDir(id));
   tests.delete(id);
 }
