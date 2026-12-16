@@ -8,6 +8,7 @@ const { materialize } = require("../lib/reportFiles");
 const { readAllureMeta } = require("../lib/allureMeta");
 const { dirs, rmQuiet } = require("../lib/storage");
 const live = require("../lib/live");
+const { reportLink, downloadLink } = require("../lib/publicUrl");
 
 const ALLOWED_EXT = new Set(["zip", "html", "htm"]);
 
@@ -71,7 +72,7 @@ async function ingest(req, { filePath, ext, fields }) {
     });
 
     const minioUrl = `${req.protocol}://${req.hostname}:${MinioConf.port}/artes-reports/${objectName}`;
-    const reportUrl = `${req.protocol}://${req.get("host")}/api/preview/${id}`;
+    const reportUrl = reportLink(req, id);
 
     const reportResult = await pool.query(
       `INSERT INTO reports (id, type, name, minio_url, report_url, project, os_name, browser_name, environment, executor)
@@ -111,7 +112,10 @@ async function ingest(req, { filePath, ext, fields }) {
 
     if (live_id) await live.attachReport(live_id, id).catch(() => {});
 
-    return { report: reportResult.rows[0], status: statusResult.rows[0] };
+    return {
+      report: { ...reportResult.rows[0], download_url: downloadLink(req, id) },
+      status: statusResult.rows[0],
+    };
   } catch (err) {
     rmQuiet(dir);
     throw err;

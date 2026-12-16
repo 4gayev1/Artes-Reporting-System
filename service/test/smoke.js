@@ -37,12 +37,13 @@ const fakeMinio = {
       await pipeline(fs.createReadStream(path.join(objects, name.replace(/[\\/:]/g, "_"))), fs.createWriteStream(file));
     },
     removeObject: async () => {},
+    statObject: async (_b, name) => ({ size: fs.statSync(path.join(objects, name.replace(/[\\/:]/g, "_"))).size, metaData: { "content-type": "application/zip" } }),
+    getObject: async (_b, name) => fs.createReadStream(path.join(objects, name.replace(/[\\/:]/g, "_"))),
     bucketExists: async () => true,
     makeBucket: async () => {},
     setBucketPolicy: async () => {},
     putObject: async () => {},
     listObjectsV2: () => ({ [Symbol.asyncIterator]: async function* () {}, on() {} }),
-    getObject: async () => { throw new Error("n/a"); },
   },
   MinioConf: { port: 9000 },
 };
@@ -94,6 +95,7 @@ async function buildZip(file, mb) {
   const express = require("express");
   const cors = require("cors");
   const app = express();
+  app.set("trust proxy", true);
   app.use(cors());
   app.use(express.json());
   const router = require("../routes/reports");
@@ -141,6 +143,21 @@ async function buildZip(file, mb) {
   const ranged = await request(port, "GET", `/preview/report-${id}/data/attachments/0.bin`, { headers: { Range: "bytes=0-99" } });
   ok(ranged.status === 206 && ranged.body.length === 100, "range requests work on large files");
 
+  // links follow the address users use, also behind an https proxy
+  const behindTls = { "X-Forwarded-Proto": "https", "X-Forwarded-Host": "ars.example.com" };
+  const listed = JSON.parse((await request(port, "GET", "/reports", { headers: behindTls })).body).reports.find((r) => r.id === id);
+  ok(listed.report === `https://ars.example.com/api/preview/${id}`, "report link is https behind an https proxy");
+  ok(listed.minio === `https://ars.example.com/api/download/${id}`, "download link goes through the service, not MinIO port 9000");
+  const plain = JSON.parse((await request(port, "GET", "/reports")).body).reports.find((r) => r.id === id);
+  ok(plain.report.startsWith("http://") && plain.report.endsWith(`/api/preview/${id}`), "report link is http without a proxy");
+  const logo = JSON.parse((await request(port, "GET", "/logo-url", { headers: behindTls })).body);
+  ok(logo.url === "https://ars.example.com/api/logo", "logo link is https behind an https proxy");
+
+  const dl = await request(port, "GET", `/download/${id}`);
+  ok(dl.status === 200 && dl.body.length === size, "download streams the original zip");
+  ok(/attachment; filename="big\.zip"/.test(dl.headers["content-disposition"] || ""), "download is saved as <report name>.zip");
+  ok((await request(port, "GET", "/download/not-a-uuid")).status === 404, "unknown download id is a 404");
+
   // ---- 2. rehydrate after cache loss (old reports, volume loss) ------------
   fs.rmSync(path.join(dirs.reports, `report-${id}`), { recursive: true, force: true });
   const again = await request(port, "GET", `/preview/${id}`);
@@ -173,6 +190,10 @@ async function buildZip(file, mb) {
   // ---- 5. live run ---------------------------------------------------------
   const created = JSON.parse((await request(port, "POST", "/live", { body: JSON.stringify({ name: "nightly", project: "web" }), headers: { "Content-Type": "application/json" } })).body);
   ok(created.id && created.status === "running", "live run created");
+  ok(/^http:\/\/[^/]+\/live\/[0-9a-f-]{36}$/.test(created.live_url || ""), "live run answer has live_url, like report_url for uploads");
+  const viaTls = JSON.parse((await request(port, "POST", "/live", { body: JSON.stringify({ name: "tls check" }), headers: { "Content-Type": "application/json", "X-Forwarded-Proto": "https", "X-Forwarded-Host": "ars.example.com" } })).body);
+  ok(viaTls.live_url === `https://ars.example.com/live/${viaTls.id}`, "live_url is https behind an https proxy");
+  await request(port, "DELETE", `/live/${viaTls.id}`);
 
   const events = [];
   await new Promise((resolve) => {
@@ -255,7 +276,12 @@ async function buildZip(file, mb) {
     const outFile = path.join(work, "client-out.json");
     const url = `http://127.0.0.1:${port}/report`;
 
-    const child = spawn(process.execPath, [path.join(__dirname, "client-run.js"), process.env.CLIENT_DIR, url, resultsDir, htmlPath, outFile], { stdio: "inherit" });
+    const child = spawn(process.execPath, [path.join(__dirname, "client-run.js"), process.env.CLIENT_DIR, url, resultsDir, htmlPath, outFile], { stdio: ["ignore", "pipe", "inherit"] });
+    let clientOut = "";
+    child.stdout.on("data", (d) => {
+      clientOut += d;
+      process.stdout.write(d);
+    });
     const exited = new Promise((r) => child.on("exit", r));
 
     // mid-run check, while the client is still writing results
@@ -267,6 +293,9 @@ async function buildZip(file, mb) {
 
     const code = await exited;
     ok(code === 0, "client process (sync stop, upload, finish) exits cleanly");
+    const printed = clientOut.match(/^Live URL: (\S+)$/m);
+    ok(Boolean(printed) && printed[1].endsWith(`/live/${live.id}`), "client prints the Live URL from the server when the run starts");
+    ok(/^Report URL: /m.test(clientOut) && clientOut.indexOf("Live URL:") < clientOut.indexOf("Report URL:"), "Live URL is printed before the Report URL");
     const out = fs.existsSync(outFile) ? JSON.parse(fs.readFileSync(outFile, "utf8")) : {};
     const end = JSON.parse((await request(port, "GET", `/live/${out.runId}`)).body);
     ok(end.tests && end.tests.length === 2, "final sweep on stop uploads the last results");

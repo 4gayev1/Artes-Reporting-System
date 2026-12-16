@@ -1,4 +1,5 @@
 const pool = require("../db/db");
+const { reportLink, downloadLink } = require("../lib/publicUrl");
 
 async function getAll(req, res) {
   try {
@@ -106,8 +107,8 @@ async function getAll(req, res) {
       type: row.type,
       project: row.project,
       upload_date: row.upload_date,
-      report: row.report_url,
-      minio: row.minio_url,
+      report: reportLink(req, row.id),
+      minio: downloadLink(req, row.id),
       os_name: row.os_name,
       browser_name: row.browser_name,
       environment: row.environment,

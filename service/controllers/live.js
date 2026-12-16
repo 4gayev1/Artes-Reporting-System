@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const { pipeline } = require("stream/promises");
 const live = require("../lib/live");
+const { liveLink } = require("../lib/publicUrl");
 const { liveDir } = require("../lib/storage");
 
 // Only plain file names are accepted, which also blocks path traversal.
@@ -19,7 +20,9 @@ const wrap = (fn) => async (req, res) => {
 const createRun = wrap(async (req, res) => {
   const { name, project, type } = req.body || {};
   if (!name) return res.status(400).json({ error: "name is required" });
-  res.status(201).json(await live.createRun({ name, project, type }));
+  const run = await live.createRun({ name, project, type });
+  // like report_url for uploads: the address to open, as users reach this server
+  res.status(201).json({ ...run, live_url: liveLink(req, run.id) });
 });
 
 const listRuns = wrap(async (req, res) => {

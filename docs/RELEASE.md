@@ -103,13 +103,12 @@ cd Artes
 git push -u origin feat/live-streaming
 ```
 
-Merge the pull request, then on `main`:
+The branch already sets the version to **1.7.29** (npm had 1.7.28). Merge the pull request, then on `main`:
 
 ```powershell
-npm version minor        # 1.7.28 -> 1.8.0 (new --live option)
 npm pack --dry-run       # the list must contain liveReporter.js and liveWatcher.js
 npm publish
-git push --follow-tags
+git tag v1.7.29; git push origin v1.7.29
 ```
 
 ## 3. Artes Mobile (npm)
@@ -119,13 +118,12 @@ cd artes-mobile
 git push -u origin feat/live-streaming
 ```
 
-Merge, then on `main`:
+The branch already sets the version to **1.0.4** (npm had 1.0.3). Merge, then on `main`:
 
 ```powershell
-npm version minor        # 1.0.3 -> 1.1.0
 npm pack --dry-run
 npm publish
-git push --follow-tags
+git tag v1.0.4; git push origin v1.0.4
 ```
 
 ---
@@ -138,11 +136,12 @@ In a test project (QA environment), with a reporting system you own:
 npx artes -r --zip --live --reportSuccess -rwt --uploadReport --reporterURL "https://<server>/api/report"
 ```
 
-1. The **Live** button turns red with a count as soon as the run starts
-2. Each finished test appears on the run page with its steps
-3. Failed tests show screenshot, video and trace. Passed tests too with `--reportSuccess`
-4. Clicking any of them opens the viewer on the same page
-5. When the run ends the page shows **Open report**, and the report is under **Reports**
-6. The command's exit code is the same as without `--live`
+1. The console prints `Live URL: https://<server>/live/<id>` when the run starts, like `Report URL:` at the end. Open it to follow the run
+2. The **Live** button turns red with a count as soon as the run starts
+3. Each finished test appears on the run page with its steps
+4. Failed tests show screenshot, video and trace. Passed tests too with `--reportSuccess`
+5. Clicking any of them opens the viewer on the same page
+6. When the run ends the page shows **Open report**, and the report is under **Reports**
+7. The command's exit code is the same as without `--live`
 
 Note: `uploadReport` needs `--zip` on the command line. The `zip` option in `artes.config.js` is not read by the Artes CLI (existing behaviour).

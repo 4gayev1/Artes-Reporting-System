@@ -571,6 +571,22 @@ paths:
                     example: "Report not found"
         "500":
           description: Internal server error
+  /api/download/{id}:
+    get:
+      summary: Download the original report file
+      description: Streams the uploaded zip or html file through the service, so MinIO does not need to be reachable by users.
+      tags: [Reports]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The file, as an attachment named after the report
+        "404":
+          description: Report not found
+
   /api/report/stream:
     put:
       summary: Upload a report as a raw stream (any size)
@@ -649,7 +665,7 @@ paths:
                 type: { type: string }
       responses:
         "201":
-          description: Run created. The body contains its id.
+          description: Run created. The body contains its `id` and `live_url`, the page to follow the run.
         "400":
           description: name is required
     get:

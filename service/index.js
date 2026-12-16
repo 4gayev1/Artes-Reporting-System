@@ -1,6 +1,7 @@
 const express = require("express");
 const cors = require("cors");
 const { dirs } = require("./lib/storage");
+const { publicBase } = require("./lib/publicUrl");
 
 const reportsRouter = require("./routes/reports");
 
@@ -15,7 +16,7 @@ app.use(express.json());
 require("./lib/live").start();
 
 app.get("/openapi.yaml", (req, res) => {
-  const baseUrl = `${req.protocol}://${req.get("host")}`;
+  const baseUrl = publicBase(req);
   res.json(generateSpec(baseUrl));
 });
 

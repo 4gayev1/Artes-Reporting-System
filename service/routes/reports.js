@@ -3,6 +3,7 @@ const multer = require("multer");
 
 const { checkHealth } = require("../controllers/healthChecker");
 const { getById } = require("../controllers/getById");
+const { downloadReport } = require("../controllers/downloadReport");
 const { getAll } = require("../controllers/getAll");
 const { getLogoURL } = require("../controllers/getLogoURL");
 const { getLogo } = require("../controllers/getLogo");
@@ -34,6 +35,7 @@ router.get("/logo", getLogo);
 router.get("/logo-url", getLogoURL);
 router.get("/reports", getAll);
 router.get("/preview/:id", getById);
+router.get("/download/:id", downloadReport);
 router.get("/types", getTypes);
 router.get("/projects", getProjects);
 router.get("/browsers", getBrowsers);

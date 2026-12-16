@@ -80,7 +80,15 @@ Artes and Artes Mobile use `PUT /report/stream` automatically. The old `POST /re
 
 ## 📡 Live Runs
 
-Add `--live` to an Artes or Artes Mobile command and the run appears under **Live** the moment it starts. Every finished test shows up with its steps, error message and screenshots. When the final report is uploaded the live run is replaced by it.
+Add `--live` to an Artes or Artes Mobile command and the run appears under **Live** the moment it starts. The console prints its link, the same way it prints the report link at the end:
+
+```text
+Live URL: https://your-server/live/3f1c0e9a-...
+...
+Report URL: https://your-server/api/preview/8b2d...
+```
+
+ Every finished test shows up with its steps, error message and screenshots. When the final report is uploaded the live run is replaced by it.
 
 ```bash
 npx artes -r --zip --live --uploadReport --reporterURL "http://your-server/api/report"
@@ -298,6 +306,22 @@ POST /report
 
 ---
 
+### Download Report
+
+```http
+GET /download/:id
+```
+
+Downloads the original uploaded file (`.zip` or `.html`), saved as `<report name>.zip`. The file is streamed through the service, so MinIO's port does not need to be reachable by users.
+
+---
+
+### Running behind https
+
+Put the reporting system behind any https proxy (load balancer, ingress, another nginx) and send traffic to port 80. Links in the UI and in API answers use the address users see, for example `https://ars.example.com/api/preview/<id>`, as long as the proxy sets the standard `X-Forwarded-Proto` and `X-Forwarded-Host` headers. Most proxies do this by default. Nothing needs to be configured in the reporting system.
+
+---
+
 ### Upload Report (streaming, any size)
 
 ```http
@@ -323,7 +347,7 @@ Returns the same JSON as `POST /report`.
 
 | Request                              | Description                                                     |
 | ------------------------------------ | --------------------------------------------------------------- |
-| `POST /live`                         | Start a run. Body: `{ "name", "project", "type" }`, returns `id`  |
+| `POST /live`                         | Start a run. Body: `{ "name", "project", "type" }`, returns `id` and `live_url` |
 | `PUT /live/:id/files/:name`          | Send one allure result or attachment file (raw body)            |
 | `POST /live/:id/finish`              | End the run. Body: `{ "status": "finished" }` or `"aborted"`      |
 | `GET /live`                          | Runs that are active or recently ended                          |
