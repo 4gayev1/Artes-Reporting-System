@@ -265,6 +265,15 @@ async function buildZip(file, mb) {
   ok(fin.status === 200, "final report upload with live_id succeeds");
   const list = JSON.parse((await request(port, "GET", "/live")).body);
   ok(!list.some((r) => r.id === created.id), "run leaves the live list once its report exists");
+  const afterReport = JSON.parse((await request(port, "GET", `/live/${created.id}`)).body);
+  ok(Boolean(afterReport.run.report_id) && afterReport.tests.length === 0, "the run now points to its report, live data is gone");
+  ok(!fs.existsSync(path.join(dirs.live, created.id)), "live files are deleted as soon as the report arrives");
+
+  // a run that ends without a report also leaves the Live screen at once
+  const ended = JSON.parse((await request(port, "POST", "/live", { body: JSON.stringify({ name: "ends without report" }), headers: { "Content-Type": "application/json" } })).body);
+  ok(JSON.parse((await request(port, "GET", "/live")).body).some((r) => r.id === ended.id), "a running run is listed");
+  await request(port, "POST", `/live/${ended.id}/finish`, { body: "{}", headers: { "Content-Type": "application/json" } });
+  ok(!JSON.parse((await request(port, "GET", "/live")).body).some((r) => r.id === ended.id), "a finished run leaves the live list at once");
 
   // ---- 6. the real Artes client (set CLIENT_DIR to the Artes or artes-mobile folder) ----
   if (process.env.CLIENT_DIR) {
@@ -291,14 +300,17 @@ async function buildZip(file, mb) {
     const mid = live && JSON.parse((await request(port, "GET", `/live/${live.id}`)).body);
     ok(mid && mid.tests.some((x) => x.name === "From client"), "watcher process streams results while tests run");
 
+    // after the final sweep, before the upload replaces the live data
+    while (!fs.existsSync(path.join(resultsDir, "stopped.flag"))) await new Promise((r) => setTimeout(r, 200));
+    const swept = JSON.parse((await request(port, "GET", `/live/${live.id}`)).body);
+    ok(swept.tests && swept.tests.length === 2, "final sweep on stop uploads the last results");
+
     const code = await exited;
     ok(code === 0, "client process (sync stop, upload, finish) exits cleanly");
     const printed = clientOut.match(/^Live URL: (\S+)$/m);
     ok(Boolean(printed) && printed[1].endsWith(`/live/${live.id}`), "client prints the Live URL from the server when the run starts");
     ok(/^Report URL: /m.test(clientOut) && clientOut.indexOf("Live URL:") < clientOut.indexOf("Report URL:"), "Live URL is printed before the Report URL");
     const out = fs.existsSync(outFile) ? JSON.parse(fs.readFileSync(outFile, "utf8")) : {};
-    const end = JSON.parse((await request(port, "GET", `/live/${out.runId}`)).body);
-    ok(end.tests && end.tests.length === 2, "final sweep on stop uploads the last results");
     ok(Boolean(out.reportUrl), "client streams the final upload");
     const after = JSON.parse((await request(port, "GET", "/live")).body);
     ok(!after.some((x) => x.id === out.runId), "finished run with report stays out of the live list");

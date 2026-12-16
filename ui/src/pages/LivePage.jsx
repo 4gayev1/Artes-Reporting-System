@@ -25,8 +25,8 @@ export default function LivePage() {
 
       {loaded && !error && runs.length === 0 && (
         <Empty title="No test run is streaming">
-          Add <b>--live</b> to your Artes or Artes Mobile command. The run shows up here the moment it starts.
-          <Code>{`npx artes -r --zip --live --uploadReport \\
+          Add <b>--live</b> to your Artes or Artes Mobile command. The run shows up here the moment it starts, and its report is uploaded when it ends.
+          <Code>{`npx artes --live \\
   --reporterURL "${window.location.origin}/api/report"`}</Code>
         </Empty>
       )}

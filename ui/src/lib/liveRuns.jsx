@@ -7,6 +7,7 @@ function reducer(state, action) {
       return action.runs;
     case "upsert": {
       const rest = state.filter((r) => r.id !== action.run.id);
+      if (action.run.status !== "running") return rest;
       return [action.run, ...rest].sort(
         (a, b) =>
           Number(b.status === "running") - Number(a.status === "running") ||

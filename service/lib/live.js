@@ -228,8 +228,8 @@ async function createRun({ name, project, type }) {
 async function listRuns() {
   const { rows } = await pool.query(
     `SELECT * FROM live_runs
-      WHERE report_id IS NULL
-      ORDER BY (status = 'running') DESC, started_at DESC
+      WHERE status = 'running'
+      ORDER BY started_at DESC
       LIMIT 50`,
   );
   return rows.map(withCounts);
@@ -298,7 +298,7 @@ async function finishRun(id, status = "finished") {
   if (run.report_id) return withCounts(run); // already replaced by its report
   const full = withCounts(run);
   publishRun(id, "finished", { run: full });
-  publishList("run", full);
+  publishList("removed", { id });
   return full;
 }
 
@@ -314,7 +314,8 @@ async function attachReport(liveId, reportId) {
   if (!rows.length) return;
   publishRun(liveId, "report", { report_id: reportId });
   publishList("removed", { id: liveId });
-  // the evidence stays viewable on the run page; housekeeping removes it after KEEP_HOURS
+  // the report holds everything now; the row stays (removed by housekeeping) so the run link opens the report
+  removeRunFiles(liveId);
 }
 
 function removeRunFiles(id) {

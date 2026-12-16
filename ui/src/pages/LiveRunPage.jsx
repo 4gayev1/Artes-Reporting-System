@@ -156,7 +156,7 @@ export default function LiveRunPage() {
     return (
       <PageShell title="Run not found">
         {back}
-        <Empty title="This run is no longer available">Live runs and their screenshots, videos and traces are removed 24 hours after they end. The final report stays in Reports.</Empty>
+        <Empty title="This run is no longer available">Live shows running tests only. Finished runs are in Reports.</Empty>
       </PageShell>
     );
   }
@@ -164,6 +164,24 @@ export default function LiveRunPage() {
 
   const { run, counts } = state;
   const reportId = state.reportId || run.report_id;
+
+  // live is for running tests: once the report is uploaded, the run page only points to it
+  if (reportId) {
+    return (
+      <PageShell title={run.name} subtitle={<>{run.project} · {run.type} · <RunStatus status="finished" /></>}>
+        {back}
+        <Card style={{ padding: 32, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 14 }}>
+          <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>This run is finished</h2>
+          <p role="status" style={{ margin: 0, color: t.txtMut, fontSize: 15, maxWidth: 640 }}>
+            The results, screenshots, videos and traces are in the report.
+          </p>
+          <a href={`/api/preview/${reportId}`} style={{ display: "inline-flex", alignItems: "center", gap: 8, background: t.acc, color: "#fff", padding: "10px 18px", borderRadius: 10, fontWeight: 700, textDecoration: "none", fontSize: 15 }}>
+            <FiExternalLink size={15} /> Open report
+          </a>
+        </Card>
+      </PageShell>
+    );
+  }
 
   return (
     <PageShell
@@ -176,14 +194,6 @@ export default function LiveRunPage() {
     >
       {back}
 
-      {reportId && (
-        <Card style={{ padding: "16px 20px", marginBottom: 16, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-          <span role="status" style={{ fontSize: 15, fontWeight: 600 }}>The final report is ready.</span>
-          <a href={`/api/preview/${reportId}`} style={{ display: "inline-flex", alignItems: "center", gap: 8, background: t.acc, color: "#fff", padding: "10px 18px", borderRadius: 10, fontWeight: 700, textDecoration: "none", fontSize: 15 }}>
-            <FiExternalLink size={15} /> Open report
-          </a>
-        </Card>
-      )}
       {reconnecting && run.status === "running" && (
         <div role="alert" style={{ color: t.fail, marginBottom: 16, fontSize: 15 }}>Connection lost. Reconnecting, the list catches up on its own.</div>
       )}

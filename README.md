@@ -88,18 +88,20 @@ Live URL: https://your-server/live/3f1c0e9a-...
 Report URL: https://your-server/api/preview/8b2d...
 ```
 
- Every finished test shows up with its steps, error message and screenshots. When the final report is uploaded the live run is replaced by it.
+ Every finished test shows up with its steps, error message and screenshots. When the run ends, `--live` generates, zips and uploads the report by itself and prints its `Report URL`. The run then leaves the Live screen and its page points to the report.
 
 ```bash
-npx artes -r --zip --live --uploadReport --reporterURL "http://your-server/api/report"
+npx artes --live --reporterURL "http://your-server/api/report"
 ```
 
-- `--live` needs `--reporterURL`. If the server cannot be reached the tests run normally
+- `--live` needs `--reporterURL`. It turns on the report, `--zip` and `--uploadReport` by itself, so nothing else is needed
+- If the server cannot be reached the tests run normally
 - Evidence follows the same rules as the final report. Screenshots, videos and traces appear for failed tests, and for passed tests too when Artes runs with `--reportSuccess`. Traces need `--reportWithTrace` (`-rwt`)
 - Click a screenshot, video or trace to open it in a viewer on the same page. Arrow keys move between the attachments of a test, Esc closes it
 - Traces open in the Playwright trace viewer, which is built into the UI image (no internet access needed). Browsers only run it on `https` or `localhost`. On plain `http` the viewer offers the download and `npx playwright show-trace trace.zip`
 - Several runs at once are fine. Each run has its own card and its own counts
-- A run with no activity for 15 minutes is marked as stopped. Runs are removed 24 hours after they end
+- Live only shows running tests. A run leaves it as soon as it ends, and its live data is deleted once the report is uploaded
+- A run with no activity for 15 minutes is marked as stopped and leaves the Live screen
 
 ---
 
@@ -119,7 +121,7 @@ jobs:
         with: { node-version: 20 }
       - run: npm ci
       - run: >
-          npx artes -r --zip --live --uploadReport
+          npx artes --live
           --reporterURL "${{ secrets.ARTES_REPORTER_URL }}"
           --projectName "shop web" --projectType "Regression"
           --reportName "e2e #${{ github.run_number }}"
@@ -132,7 +134,7 @@ e2e:
   image: node:20
   script:
     - npm ci
-    - npx artes -r --zip --live --uploadReport
+    - npx artes --live
       --reporterURL "$ARTES_REPORTER_URL"
       --projectName "shop web" --projectType "Regression"
       --reportName "e2e #$CI_PIPELINE_ID"
@@ -142,7 +144,7 @@ e2e:
 
 ```groovy
 sh '''
-  npx artes -r --zip --live --uploadReport \
+  npx artes --live \
     --reporterURL "$ARTES_REPORTER_URL" \
     --projectName "shop web" --projectType "Regression" \
     --reportName "e2e #$BUILD_NUMBER"
@@ -336,7 +338,7 @@ PUT /report/stream?name=my-report&project=web&type=ui&ext=zip
 | ext                  | ❌       | `zip` (default) or `html`                                |
 | type                 | ❌       | Report type, default: `unknown`                          |
 | project              | ❌       | Project name, default: `unknown`                         |
-| live_id              | ❌       | Id of a live run. The run is replaced by this report     |
+| live_id              | ❌       | Id of a live run. The run leaves Live and points to this report |
 | failed, passed, ...  | ❌       | Counts for `html` files. Allure zips carry their own     |
 
 Returns the same JSON as `POST /report`.
@@ -350,7 +352,7 @@ Returns the same JSON as `POST /report`.
 | `POST /live`                         | Start a run. Body: `{ "name", "project", "type" }`, returns `id` and `live_url` |
 | `PUT /live/:id/files/:name`          | Send one allure result or attachment file (raw body)            |
 | `POST /live/:id/finish`              | End the run. Body: `{ "status": "finished" }` or `"aborted"`      |
-| `GET /live`                          | Runs that are active or recently ended                          |
+| `GET /live`                          | Runs that are running now                                       |
 | `GET /live/:id`                      | One run with all its tests so far                               |
 | `GET /live/:id/files/:name`          | Screenshot, video or other attachment of a run                  |
 | `GET /live/stream`                   | Server sent events: `run`, `counts`, `removed`                  |

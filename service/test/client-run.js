@@ -30,6 +30,8 @@ const { uploadReport } = require(path.join(clientDir, "src/helper/controller/rep
     JSON.stringify({ uuid: "c2", name: "Written last", status: "failed", start: 3, stop: 4, steps: [] }),
   );
   run.stop(); // synchronous, like in the Artes CLI
+  fs.writeFileSync(path.join(resultsDir, "stopped.flag"), ""); // the test checks the final sweep now
+  await new Promise((r) => setTimeout(r, 1500));
 
   const r = await uploadReport({ reporterURL: url, projectName: "web", projectType: "Artes", reportName: "client run", reportPath: htmlPath, liveRunId: await run.getRunId() });
   out.reportUrl = r.report && r.report.report_url;

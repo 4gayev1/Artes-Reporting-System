@@ -133,7 +133,7 @@ git tag v1.0.4; git push origin v1.0.4
 In a test project (QA environment), with a reporting system you own:
 
 ```bash
-npx artes -r --zip --live --reportSuccess -rwt --uploadReport --reporterURL "https://<server>/api/report"
+npx artes --live --reportSuccess -rwt --reporterURL "https://<server>/api/report"
 ```
 
 1. The console prints `Live URL: https://<server>/live/<id>` when the run starts, like `Report URL:` at the end. Open it to follow the run
@@ -141,7 +141,7 @@ npx artes -r --zip --live --reportSuccess -rwt --uploadReport --reporterURL "htt
 3. Each finished test appears on the run page with its steps
 4. Failed tests show screenshot, video and trace. Passed tests too with `--reportSuccess`
 5. Clicking any of them opens the viewer on the same page
-6. When the run ends the page shows **Open report**, and the report is under **Reports**
+6. When the run ends the console prints `Report URL: ...` (no `--zip` or `--uploadReport` needed), the run leaves the Live screen, its page shows **Open report**, and the report is under **Reports**
 7. The command's exit code is the same as without `--live`
 
-Note: `uploadReport` needs `--zip` on the command line. The `zip` option in `artes.config.js` is not read by the Artes CLI (existing behaviour).
+Note: without `--live`, `uploadReport` needs `--zip` on the command line. The `zip` option in `artes.config.js` is not read by the Artes CLI (existing behaviour).

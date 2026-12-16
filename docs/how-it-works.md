@@ -26,7 +26,7 @@ sequenceDiagram
     A->>S: PUT /report/stream?live_id=runId (file streamed from disk)
     S->>S: extract zip once, read counts from export and widgets
     S->>M: upload original file, insert report and status rows
-    S-->>B: server sent event "report" (run is replaced by its report)
+    S-->>B: server sent event "report" (run leaves Live, its page opens the report)
     B->>S: GET /preview/id
     S-->>B: redirect to extracted static files
 ```
@@ -52,5 +52,5 @@ flowchart LR
 | Original zip or html | MinIO `artes-reports` | until the report is deleted |
 | Extracted report | `reports_data` volume | until the report is deleted, rebuilt from MinIO if missing |
 | Report metadata and counts | Postgres `reports`, `status` | until the report is deleted |
-| Live results, screenshots, videos, traces | `reports_data` volume (`live/`) | removed 24 hours after the run ends (the final report keeps its own copy) |
+| Live results, screenshots, videos, traces | `reports_data` volume (`live/`) | deleted as soon as the final report is uploaded (the report has its own copy). Runs that end without a report: after 24 hours |
 | Live run list | Postgres `live_runs` | same as above |
