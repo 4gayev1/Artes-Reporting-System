@@ -571,3 +571,228 @@ paths:
                     example: "Report not found"
         "500":
           description: Internal server error
+  /api/download/{id}:
+    get:
+      summary: Download the original report file
+      description: Streams the uploaded zip or html file through the service, so MinIO does not need to be reachable by users.
+      tags: [Reports]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The file, as an attachment named after the report
+        "404":
+          description: Report not found
+
+  /api/report/stream:
+    put:
+      summary: Upload a report as a raw stream (any size)
+      description: The request body is the file itself. Use this for large Allure zips. `POST /api/report` stays available.
+      tags: [Reports]
+      parameters:
+        - in: query
+          name: name
+          required: true
+          schema: { type: string }
+          description: Report name
+        - in: query
+          name: ext
+          schema: { type: string, enum: [zip, html], default: zip }
+        - in: query
+          name: type
+          schema: { type: string }
+        - in: query
+          name: project
+          schema: { type: string }
+        - in: query
+          name: live_id
+          schema: { type: string, format: uuid }
+          description: Id of a live run. The run is replaced by this report.
+        - in: query
+          name: failed
+          schema: { type: integer }
+          description: Counts for html files. Allure zips carry their own.
+        - in: query
+          name: passed
+          schema: { type: integer }
+        - in: query
+          name: broken
+          schema: { type: integer }
+        - in: query
+          name: skipped
+          schema: { type: integer }
+        - in: query
+          name: pipeline_name
+          schema: { type: string }
+        - in: query
+          name: pipeline_url
+          schema: { type: string }
+        - in: query
+          name: pipeline_build_order
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: Report stored. Same body as POST /api/report.
+        "400":
+          description: name is missing or ext is not zip or html
+        "500":
+          description: Upload failed
+
+  /api/live:
+    post:
+      summary: Start a live run
+      tags: [Live]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                project: { type: string }
+                type: { type: string }
+      responses:
+        "201":
+          description: Run created. The body contains its `id` and `live_url`, the page to follow the run.
+        "400":
+          description: name is required
+    get:
+      summary: List active and recently finished live runs
+      tags: [Live]
+      responses:
+        "200":
+          description: Runs with their counts
+
+  /api/live/stream:
+    get:
+      summary: Server sent events for the run list
+      description: "Events: `run` (created or changed), `counts`, `removed`."
+      tags: [Live]
+      responses:
+        "200":
+          description: text/event-stream
+
+  /api/live/{id}:
+    get:
+      summary: One live run with all its tests so far
+      tags: [Live]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Run and tests
+        "404":
+          description: Run not found
+    delete:
+      summary: Remove a live run
+      tags: [Live]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Run removed
+
+  /api/live/{id}/events:
+    get:
+      summary: Server sent events for one run
+      description: "Events: `snapshot` (first), `test`, `finished`, `report` (final report uploaded)."
+      tags: [Live]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: text/event-stream
+        "404":
+          description: Run not found
+
+  /api/live/{id}/files/{name}:
+    put:
+      summary: Send one allure result, container or attachment file
+      description: The raw file is the body. Send attachments before the result file that refers to them.
+      tags: [Live]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: name
+          required: true
+          schema: { type: string }
+          description: Plain file name, for example `abc-result.json` or `abc-attachment.png`
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "204":
+          description: Stored
+        "400":
+          description: Invalid file name
+        "404":
+          description: Run not found
+        "409":
+          description: Run is not active
+    get:
+      summary: Download a screenshot, video, trace or other attachment of a run
+      tags: [Live]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: name
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The file
+        "404":
+          description: Not found
+
+  /api/live/{id}/finish:
+    post:
+      summary: End a live run
+      tags: [Live]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { type: string, enum: [finished, aborted] }
+      responses:
+        "200":
+          description: Run ended
+        "404":
+          description: Run not found

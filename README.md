@@ -44,6 +44,7 @@ It allows uploading, storing, filtering, and previewing **HTML** and **Allure** 
 - 🔍 Advanced filtering
 - 🗑️ Delete single or multiple reports
 - 🐳 Fully Dockerized (Backend, UI, DB, Storage)
+- 📡 **Live runs**: watch Artes and Artes Mobile tests while they run
 
 ---
 
@@ -61,6 +62,33 @@ Upload a single `.html` file and view it directly in the browser.
 
 ---
 
+## 📡 Live Runs
+
+Add `--live` to an Artes or Artes Mobile command and the run appears under **Live** the moment it starts. The console prints its link, the same way it prints the report link at the end:
+
+```text
+Live URL: https://your-server/live/3f1c0e9a-...
+...
+Report URL: https://your-server/api/preview/8b2d...
+```
+
+ Every finished test shows up with its steps, error message and screenshots. When the run ends, `--live` generates, zips and uploads the report by itself and prints its `Report URL`. The run then leaves the Live screen and its page points to the report.
+
+```bash
+npx artes --live --reporterURL "http://your-server/api/report"
+```
+
+- `--live` needs `--reporterURL`. It turns on the report, `--zip` and `--uploadReport` by itself, so nothing else is needed
+- If the server cannot be reached the tests run normally
+- Evidence follows the same rules as the final report. Screenshots, videos and traces appear for failed tests, and for passed tests too when Artes runs with `--reportSuccess`. Traces need `--reportWithTrace` (`-rwt`)
+- Click a screenshot, video or trace to open it in a viewer on the same page. Arrow keys move between the attachments of a test, Esc closes it
+- Traces open in the Playwright trace viewer, which is built into the UI image (no internet access needed). Browsers only run it on `https` or `localhost`. On plain `http` the viewer offers the download and `npx playwright show-trace trace.zip`
+- Several runs at once are fine. Each run has its own card and its own counts
+- Live only shows running tests. A run leaves it as soon as it ends, and its live data is deleted once the report is uploaded
+- A run with no activity for 15 minutes is marked as stopped and leaves the Live screen
+
+---
+
 ## 🏗️ System Architecture
 
 ```text
@@ -68,11 +96,14 @@ UI(nginx)
    |
 Backend (Node.js / Express)
    |
-PostgreSQL (metadata) + MinIO (files)
+PostgreSQL (metadata) + MinIO (files) + reports_data volume (extracted reports, live results)
 ```
 
-- **PostgreSQL** stores report metadata
-- **MinIO** stores HTML & ZIP files (S3 compatible)
+- **PostgreSQL** stores report metadata and live runs
+- **MinIO** stores the original HTML & ZIP files (S3 compatible)
+- **reports_data** volume holds extracted reports, which are served as static files
+
+A diagram of the whole flow is in [docs/how-it-works.md](docs/how-it-works.md).
 
 ---
 
@@ -106,6 +137,19 @@ CREATE TABLE IF NOT EXISTS status (
   pipeline_url         VARCHAR(255),
   pipeline_name        VARCHAR(100),
   pipeline_build_order INTEGER
+);
+
+-- created by the service on start, nothing to run by hand
+CREATE TABLE IF NOT EXISTS live_runs (
+  id          UUID PRIMARY KEY,
+  name        VARCHAR(255) NOT NULL,
+  project     VARCHAR(100) DEFAULT 'other',
+  type        VARCHAR(50)  DEFAULT 'other',
+  status      VARCHAR(20)  DEFAULT 'running', -- running | finished | aborted
+  started_at  TIMESTAMP DEFAULT NOW(),
+  updated_at  TIMESTAMP DEFAULT NOW(),
+  finished_at TIMESTAMP,
+  report_id   UUID
 );
 ```
 
@@ -193,7 +237,6 @@ POST /report
 | type                 | ❌        | Report type (`ui`, `api`, etc.), default: `unknown`                           |
 | project              | ❌        | Project name, default: `unknown`                                              |
 
-
 ---
 
 ### Upload Logo
@@ -255,8 +298,10 @@ services:
     restart: unless-stopped
     expose:
       - "4010"
+    environment:
+      DATA_DIR: /data
     volumes:
-      - ./src/temp:/usr/src/app/src/temp
+      - reports_data:/data
     depends_on:
       - db
       - minio
@@ -291,7 +336,8 @@ services:
       - db_data:/var/lib/postgresql/data
 
   minio:
-    image: minio/minio
+    image: chainguard/minio 
+    user: root
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
@@ -303,19 +349,10 @@ services:
     volumes:
       - minio_data:/data
 
-  minio-init:
-    image: minio/mc
-    depends_on:
-      - minio
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set local http://minio:9000 artes artes123 &&
-      mc mb -p local/artes-reports
-      "
-
 volumes:
   db_data:
   minio_data:
+  reports_data:
 ```
 
 ### Run
@@ -429,6 +466,8 @@ cd artes-reporting-system
 > The following commands build images for **linux/amd64** and **linux/arm64** and push them to Docker Hub.
 
 ##### Nginx Image
+
+> Rebuild this one after every change to `nginx/nginx.conf`. The large report and live run settings live there.
 
 ```bash
 docker buildx build --platform=linux/amd64,linux/arm64 -t yourDockerHubUser/artes-nginx --push .

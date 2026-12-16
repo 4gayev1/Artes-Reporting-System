@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 860" font-family="Geist, Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">How the Artes Reporting System works</title>
+  <desc id="d">Artes and Artes Mobile stream live results and upload the final report to the reporting system. The service stores files in MinIO and metadata in Postgres, extracts reports once, and serves them to the browser.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#9a9a9a"/>
+    </marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#16A34A"/>
+    </marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#DC2626"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="860" fill="#181818"/>
+
+  <style>
+    .box { fill: #1F1F1F; stroke: #313131; stroke-width: 1.5; }
+    .t1 { fill: #f5f5f5; font-size: 18px; font-weight: 600; }
+    .t2 { fill: #a3a3a3; font-size: 13px; }
+    .lab { fill: #d4d4d4; font-size: 13px; }
+    .h { fill: #737373; font-size: 12px; font-weight: 600; letter-spacing: 1px; }
+    .live { stroke: #DC2626; stroke-width: 2; fill: none; }
+    .up { stroke: #16A34A; stroke-width: 2; fill: none; }
+    .flow { stroke: #9a9a9a; stroke-width: 2; fill: none; }
+  </style>
+
+  <!-- Section labels -->
+  <text class="h" x="40" y="44">1  TEST RUN (CI OR LOCAL)</text>
+  <text class="h" x="440" y="44">2  ARTES REPORTING SYSTEM (DOCKER COMPOSE)</text>
+  <text class="h" x="940" y="44">3  PEOPLE</text>
+
+  <!-- Test run -->
+  <rect class="box" x="40" y="70" width="320" height="130" rx="12"/>
+  <text class="t1" x="60" y="104">Artes / Artes Mobile</text>
+  <text class="t2" x="60" y="128">runs Cucumber tests, writes</text>
+  <text class="t2" x="60" y="148">allure results to disk</text>
+  <text class="t2" x="60" y="176">flags: -r --zip --live --uploadReport</text>
+
+  <rect class="box" x="40" y="250" width="320" height="100" rx="12"/>
+  <text class="t1" x="60" y="284">Live watcher</text>
+  <text class="t2" x="60" y="308">separate process, polls the results</text>
+  <text class="t2" x="60" y="328">folder every second</text>
+
+  <rect class="box" x="40" y="400" width="320" height="100" rx="12"/>
+  <text class="t1" x="60" y="434">Allure report + zip</text>
+  <text class="t2" x="60" y="458">created after the last test,</text>
+  <text class="t2" x="60" y="478">streamed from disk, any size</text>
+
+  <path class="flow" d="M200 200 V250" marker-end="url(#a)"/>
+  <text class="lab" x="212" y="232">new result files</text>
+  <path class="flow" d="M120 350 V400" marker-end="url(#a)" stroke-dasharray="4 4"/>
+  <text class="lab" x="132" y="382">tests done</text>
+
+  <!-- nginx -->
+  <rect class="box" x="440" y="70" width="300" height="80" rx="12"/>
+  <text class="t1" x="460" y="104">nginx</text>
+  <text class="t2" x="460" y="128">no size limit, gzip, SSE not buffered</text>
+
+  <!-- service -->
+  <rect class="box" x="440" y="210" width="300" height="190" rx="12"/>
+  <text class="t1" x="460" y="244">Service (Node, Express)</text>
+  <text class="t2" x="460" y="270">PUT /api/live/:id/files/:name</text>
+  <text class="t2" x="460" y="290">PUT /api/report/stream</text>
+  <text class="t2" x="460" y="310">GET /api/preview/:id</text>
+  <text class="t2" x="460" y="330">SSE /api/live/stream, /events</text>
+  <text class="t2" x="460" y="360">extracts each zip once, serves files</text>
+  <text class="t2" x="460" y="380">with range requests</text>
+
+  <!-- stores -->
+  <rect class="box" x="440" y="470" width="140" height="110" rx="12"/>
+  <text class="t1" x="456" y="504">Postgres</text>
+  <text class="t2" x="456" y="528">reports, status,</text>
+  <text class="t2" x="456" y="548">live_runs</text>
+
+  <rect class="box" x="600" y="470" width="140" height="110" rx="12"/>
+  <text class="t1" x="616" y="504">MinIO</text>
+  <text class="t2" x="616" y="528">original zip or</text>
+  <text class="t2" x="616" y="548">html file</text>
+
+  <rect class="box" x="440" y="620" width="300" height="100" rx="12"/>
+  <text class="t1" x="460" y="654">reports_data volume</text>
+  <text class="t2" x="460" y="678">extracted reports, served as</text>
+  <text class="t2" x="460" y="698">static files. Live results while running.</text>
+
+  <path class="flow" d="M590 150 V210" marker-end="url(#a)"/>
+  <path class="flow" d="M510 400 V470" marker-end="url(#a)"/>
+  <path class="flow" d="M670 400 V470" marker-end="url(#a)"/>
+  <path class="flow" d="M590 400 V440 H800 V670 H740" marker-end="url(#a)" stroke-dasharray="4 4"/>
+  <text class="lab" x="808" y="560">extract once</text>
+  <text class="lab" x="808" y="580">on upload</text>
+
+  <!-- people -->
+  <rect class="box" x="940" y="70" width="220" height="130" rx="12"/>
+  <text class="t1" x="960" y="104">Browser</text>
+  <text class="t2" x="960" y="128">Reports page: filter, open,</text>
+  <text class="t2" x="960" y="148">rename, upload</text>
+  <text class="t2" x="960" y="176">Live page: runs as they go</text>
+
+  <rect class="box" x="940" y="270" width="220" height="130" rx="12"/>
+  <text class="t1" x="960" y="304">Report viewer</text>
+  <text class="t2" x="960" y="328">the Allure report itself,</text>
+  <text class="t2" x="960" y="348">opened from extracted files</text>
+  <text class="t2" x="960" y="376">/api/preview/report-id/</text>
+
+  <!-- live arrow: watcher -> nginx -->
+  <path class="live" d="M360 300 H400 V110 H440" marker-end="url(#r)"/>
+  <text class="lab" x="256" y="272" fill="#DC2626" style="fill:#DC2626">LIVE</text>
+
+  <!-- upload arrow: report -> nginx -->
+  <path class="up" d="M360 450 H400 V130 H440" marker-end="url(#g)"/>
+  <text class="lab" style="fill:#16A34A" x="372" y="470">FINAL UPLOAD</text>
+
+  <!-- browser arrows -->
+  <path class="flow" d="M740 110 H940" marker-end="url(#a)" marker-start="url(#a)"/>
+  <text class="lab" x="790" y="102">UI and API</text>
+  <path class="live" d="M740 180 H900 V150 H940" marker-end="url(#r)"/>
+  <text class="lab" style="fill:#DC2626" x="760" y="200">events pushed to browser</text>
+  <path class="flow" d="M740 330 H940" marker-end="url(#a)"/>
+
+  <!-- Steps -->
+  <rect x="40" y="760" width="1120" height="70" rx="12" fill="#1F1F1F" stroke="#313131" stroke-width="1.5"/>
+  <text class="lab" x="60" y="788" style="fill:#f5f5f5;font-weight:600">Order of events</text>
+  <text class="t2" x="60" y="812">1 start run (POST /live)   2 stream each finished test   3 tests end, watcher does a last sweep   4 report is generated and zipped   5 upload with live_id   6 live run is replaced by the report</text>
+</svg>

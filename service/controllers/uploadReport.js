@@ -1,197 +1,90 @@
+const fs = require("fs");
+const path = require("path");
+const { pipeline } = require("stream/promises");
 const { v4: uuidv4 } = require("uuid");
 const pool = require("../db/db");
 const { minioClient, MinioConf } = require("../minioClient");
-const AdmZip = require("adm-zip");
+const { materialize } = require("../lib/reportFiles");
+const { readAllureMeta } = require("../lib/allureMeta");
+const { dirs, rmQuiet } = require("../lib/storage");
+const live = require("../lib/live");
+const { reportLink, downloadLink } = require("../lib/publicUrl");
 
-function parsePrometheusData(content) {
-  const fields = ["failed", "broken", "passed", "skipped", "unknown"];
-  const result = {};
-  for (const field of fields) {
-    const match = content.match(new RegExp(`launch_status_${field}\\s+(\\d+)`));
-    result[field] = match ? parseInt(match[1], 10) : 0;
-  }
-  return result;
-}
+const ALLOWED_EXT = new Set(["zip", "html", "htm"]);
 
-function extractEnvValue(envArray, key) {
-  const entry = envArray.find((e) => e.name === key);
-  return entry?.values?.[0] ?? null;
-}
 
-function extractStatusFromZip(buffer) {
-  const zip = new AdmZip(buffer);
-  const entries = zip.getEntries();
+async function ingest(req, { filePath, ext, fields }) {
+  const {
+    type,
+    name,
+    project,
+    failed,
+    broken,
+    passed,
+    skipped,
+    unknown,
+    pipeline_url,
+    pipeline_name,
+    pipeline_build_order,
+    live_id,
+  } = fields;
 
-  const prometheusEntry = entries.find((e) =>
-    e.entryName.match(/([^/]+\/)?export\/prometheusData\.txt$/)
-  );
+  const id = uuidv4();
+  const date = new Date().toISOString();
+  const t = type || "unknown";
+  const proj = project || "unknown";
 
-  const executorEntry = entries.find((e) =>
-    e.entryName.match(/([^/]+\/)?widgets\/executors\.json$/)
-  );
+  let statusFields = {
+    failed: Number(failed) || 0,
+    broken: Number(broken) || 0,
+    passed: Number(passed) || 0,
+    skipped: Number(skipped) || 0,
+    unknown: Number(unknown) || 0,
+  };
+  let executor = {
+    buildName: pipeline_name ?? null,
+    buildUrl: pipeline_url ?? null,
+    buildOrder: pipeline_build_order ?? null,
+    type: null,
+  };
+  let environment = { os_name: null, browser_name: null, environment: null };
+  let pipelineStatus = 0;
 
-  const environmentEntry = entries.find((e) =>
-    e.entryName.match(/([^/]+\/)?widgets\/environment\.json$/)
-  );
+  const dir = await materialize(id, filePath, ext);
 
-  let statusFields = null;
-  let executor = null;
-  let environment = null;
-
-  if (prometheusEntry) {
-    statusFields = parsePrometheusData(
-      prometheusEntry.getData().toString("utf8")
-    );
-  }
-
-  if (executorEntry) {
-    try {
-      const json = JSON.parse(executorEntry.getData().toString("utf8"));
-      const first = Array.isArray(json) ? json[0] : json;
-      executor = {
-        buildName: first.buildName ?? null,
-        buildUrl: first.buildUrl ?? null,
-        buildOrder: first.buildOrder ?? null,
-        type: first.type ?? null,
-      };
-    } catch {
-      executor = null;
-    }
-  }
-
-  if (environmentEntry) {
-    try {
-      const json = JSON.parse(environmentEntry.getData().toString("utf8"));
-      environment = {
-        os_name: extractEnvValue(json, "OS_Name"),
-        browser_name: extractEnvValue(json, "Browser_Name"),
-        environment: extractEnvValue(json, "Environment"),
-      };
-    } catch {
-      environment = null;
-    }
-  }
-
-  const processStatusEntry = entries.find((e) =>
-    e.entryName.match(/([^/]+\/)?widgets\/process-status\.json$/)
-  );
-
-  let processStatus = null;
-  if (processStatusEntry) {
-    try {
-      processStatus = JSON.parse(processStatusEntry.getData().toString("utf8"));
-    } catch {
-      processStatus = null;
-    }
-  }
-
-  return { statusFields, executor, environment, processStatus };
-}
-
-function normalizeZipBuffer(buffer) {
-  const zip = new AdmZip(buffer);
-  const entries = zip.getEntries();
-
-  const roots = new Set(entries.map((e) => e.entryName.split("/")[0]));
-
-  const hasSingleRoot =
-    roots.size === 1 && entries.some((e) => e.entryName.includes("/"));
-
-  if (!hasSingleRoot) return buffer;
-
-  const newZip = new AdmZip();
-  for (const entry of entries) {
-    const strippedPath = entry.entryName.split("/").slice(1).join("/");
-    if (!strippedPath || entry.isDirectory) continue;
-    newZip.addFile(strippedPath, entry.getData());
-  }
-
-  return newZip.toBuffer();
-}
-
-async function uploadReport(req, res) {
   try {
-    const {
-      type,
-      name,
-      project,
-      failed,
-      broken,
-      passed,
-      skipped,
-      unknown,
-      pipeline_url,
-      pipeline_name,
-      pipeline_build_order,
-    } = req.body;
-
-    const reportFile = req.file;
-
-    if (!name) return res.status(400).json({ error: "name is required" });
-    if (!reportFile) return res.status(400).json({ error: "file is required" });
-
-    const extension = reportFile.originalname.split(".").pop();
-    const id = uuidv4();
-    const date = new Date().toISOString();
-    const t = type || "unknown";
-    const proj = project || "unknown";
-
-    let statusFields = {
-      failed: Number(failed) || 0,
-      broken: Number(broken) || 0,
-      passed: Number(passed) || 0,
-      skipped: Number(skipped) || 0,
-      unknown: Number(unknown) || 0,
-    };
-
-    let executor = {
-      buildName: pipeline_name ?? null,
-      buildUrl: pipeline_url ?? null,
-      buildOrder: pipeline_build_order ?? null,
-      type: null,
-    };
-
-    let environment = {
-      os_name: null,
-      browser_name: null,
-      environment: null,
-    };
-
-    let pipelineStatus = 0;
-
-    if (extension === "zip") {
-      const extracted = extractStatusFromZip(reportFile.buffer);
-      if (extracted.statusFields) statusFields = extracted.statusFields;
-      if (extracted.executor)     executor     = extracted.executor;
-      if (extracted.environment)  environment  = extracted.environment;
-
-      if (extracted.processStatus != null) {
-        const raw = extracted.processStatus;
-        const code =
-          typeof raw === "object" && "exitCode" in raw
-            ? raw.exitCode
-            : typeof raw === "number"
-            ? raw
-            : null;
-
-        if (code != null && !Number.isNaN(Number(code))) {
-          pipelineStatus = Number(code);
-        }
-      }
-
-      reportFile.buffer = normalizeZipBuffer(reportFile.buffer);
+    if (ext === "zip") {
+      const meta = readAllureMeta(dir);
+      if (meta.statusFields) statusFields = meta.statusFields;
+      if (meta.executor) executor = meta.executor;
+      if (meta.environment) environment = meta.environment;
+      if (meta.pipelineStatus != null) pipelineStatus = meta.pipelineStatus;
     }
 
-    const objectName = `${t}/${proj}/${name}-${date}.${extension}`;
-    await minioClient.putObject("artes-reports", objectName, reportFile.buffer);
+    const objectName = `${t}/${proj}/${name}-${date}.${ext}`;
+    await minioClient.fPutObject("artes-reports", objectName, filePath, {
+      "Content-Type":
+        ext === "zip" ? "application/zip" : "text/html; charset=utf-8",
+    });
 
-    const minioUrl = `${req.protocol}://${req.get("host")}:${MinioConf.port}/artes-reports/${objectName}`;
-    const reportUrl = `${req.protocol}://${req.get("host")}/api/preview/${id}`;
+    const minioUrl = `${req.protocol}://${req.hostname}:${MinioConf.port}/artes-reports/${objectName}`;
+    const reportUrl = reportLink(req, id);
 
     const reportResult = await pool.query(
       `INSERT INTO reports (id, type, name, minio_url, report_url, project, os_name, browser_name, environment, executor)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *;`,
-      [id, t, name, minioUrl, reportUrl, proj, environment.os_name, environment.browser_name, environment.environment, executor.type]
+      [
+        id,
+        t,
+        name,
+        minioUrl,
+        reportUrl,
+        proj,
+        environment.os_name,
+        environment.browser_name,
+        environment.environment,
+        executor.type,
+      ],
     );
 
     const statusResult = await pool.query(
@@ -210,18 +103,66 @@ async function uploadReport(req, res) {
         executor.buildUrl,
         executor.buildName,
         executor.buildOrder,
-      ]
+      ],
     );
 
-    res.json({
-      message: "Report uploaded successfully",
-      report: reportResult.rows[0],
+    if (live_id) await live.attachReport(live_id, id).catch(() => {});
+
+    return {
+      report: { ...reportResult.rows[0], download_url: downloadLink(req, id) },
       status: statusResult.rows[0],
-    });
+    };
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "Upload failed" });
+    rmQuiet(dir);
+    throw err;
   }
 }
 
-module.exports = { uploadReport };
+async function uploadReport(req, res) {
+  const file = req.file;
+  try {
+    if (!req.body.name) return res.status(400).json({ error: "name is required" });
+    if (!file) return res.status(400).json({ error: "file is required" });
+
+    const ext = file.originalname.split(".").pop().toLowerCase();
+    if (!ALLOWED_EXT.has(ext)) {
+      return res.status(400).json({ error: "Only .zip and .html files are supported" });
+    }
+
+    const result = await ingest(req, {
+      filePath: file.path,
+      ext,
+      fields: req.body,
+    });
+    res.json({ message: "Report uploaded successfully", ...result });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Upload failed" });
+  } finally {
+    if (file) rmQuiet(file.path);
+  }
+}
+
+async function uploadReportStream(req, res) {
+  const q = req.query;
+  const ext = String(q.ext || "zip").toLowerCase();
+  const tmp = path.join(dirs.uploads, `${uuidv4()}.${ext}`);
+  try {
+    if (!q.name) return res.status(400).json({ error: "name is required" });
+    if (!ALLOWED_EXT.has(ext)) {
+      return res.status(400).json({ error: "ext must be zip or html" });
+    }
+
+    await pipeline(req, fs.createWriteStream(tmp));
+
+    const result = await ingest(req, { filePath: tmp, ext, fields: q });
+    res.json({ message: "Report uploaded successfully", ...result });
+  } catch (err) {
+    console.error(err);
+    if (!res.headersSent) res.status(500).json({ error: "Upload failed" });
+  } finally {
+    rmQuiet(tmp);
+  }
+}
+
+module.exports = { uploadReport, uploadReportStream };
