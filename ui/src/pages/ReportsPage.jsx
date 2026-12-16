@@ -12,6 +12,8 @@ import {
   getEnvironments,
 } from "../api";
 import { useSearchParams } from "react-router-dom";
+import LiveButton from "../components/LiveButton";
+import { useTheme } from "../lib/theme";
 import AddReportModal from "../components/AddReportModal";
 import ReportCard from "../components/ReportCard";
 import ReportsTable from "../components/ReportsTable";
@@ -150,7 +152,7 @@ function CustomSelect({ value, onChange, options, placeholder, icon: Icon, dark,
           border: `1.5px solid ${open ? acc : bdr}`,
           color: selected ? txt : sub,
           cursor: "pointer",
-          fontFamily: "'Plus Jakarta Sans', sans-serif",
+          fontFamily: "'Geist Variable', system-ui, sans-serif",
           fontSize: compact ? 14 : 15,
           fontWeight: selected ? 600 : 400,
           transition: "border-color 0.2s, box-shadow 0.2s",
@@ -214,7 +216,7 @@ function CustomSelect({ value, onChange, options, placeholder, icon: Icon, dark,
                   padding: "11px 14px",
                   cursor: "pointer",
                   fontSize: 14,
-                  fontFamily: "'Plus Jakarta Sans', sans-serif",
+                  fontFamily: "'Geist Variable', system-ui, sans-serif",
                   color: !value ? acc : sub,
                   fontWeight: !value ? 700 : 400,
                   background: !value ? `${acc}18` : "transparent",
@@ -235,7 +237,7 @@ function CustomSelect({ value, onChange, options, placeholder, icon: Icon, dark,
                 padding: "11px 14px",
                 cursor: "pointer",
                 fontSize: 14,
-                fontFamily: "'Plus Jakarta Sans', sans-serif",
+                fontFamily: "'Geist Variable', system-ui, sans-serif",
                 color: value === opt.value ? acc : txt,
                 fontWeight: value === opt.value ? 700 : 400,
                 background: value === opt.value ? `${acc}18` : "transparent",
@@ -287,7 +289,7 @@ function DateInput({ value, onChange, onClear, placeholder, dark }) {
           borderRadius: 12,
           color: value ? txt : sub,
           fontSize: 15,
-          fontFamily: "'Plus Jakarta Sans', sans-serif",
+          fontFamily: "'Geist Variable', system-ui, sans-serif",
           outline: "none",
           cursor: "pointer",
           boxShadow: value ? `0 0 0 3px ${acc}22` : "none",
@@ -336,17 +338,15 @@ export default function ReportsPage() {
   const [executors, setExecutors]       = useState([]);
   const [environments, setEnvironments] = useState([]);
   const [showModal, setShowModal]       = useState(false);
-  const [animateMode, setAnimateMode]   = useState(false);
   const [editingReportId, setEditingReportId] = useState(null);
   const [editingName, setEditingName]   = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [copiedId, setCopiedId]         = useState(null);
 
   // ── persisted preferences ──────────────────────────────────────────────────
-  const [darkMode, setDarkMode] = useState(() => loadPref(STORAGE_KEYS.DARK_MODE, true));
+  const { dark: darkMode, toggle: toggleTheme } = useTheme();
   const [layout, setLayout]     = useState(() => loadPref(STORAGE_KEYS.LAYOUT, "grid"));
 
-  useEffect(() => { savePref(STORAGE_KEYS.DARK_MODE, darkMode); }, [darkMode]);
   useEffect(() => { savePref(STORAGE_KEYS.LAYOUT,    layout);   }, [layout]);
 
   const PAGE_SIZE_OPTIONS = [10, 20, 50];
@@ -458,11 +458,8 @@ export default function ReportsPage() {
     handleFilterChange(name, "");
   };
 
-  const toggleDarkMode = () => {
-    setAnimateMode(true);
-    setDarkMode((p) => !p);
-    setTimeout(() => setAnimateMode(false), 700);
-  };
+  // the new theme grows out of the clicked button (see lib/theme.jsx)
+  const toggleDarkMode = (e) => toggleTheme(e?.currentTarget);
 
   const handleSaveName = async (id) => {
     if (!editingName.trim()) return;
@@ -506,9 +503,7 @@ export default function ReportsPage() {
 
   return (
     <>
-      <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap');
-        *, *::before, *::after { box-sizing: border-box; }
+      <style>{`        *, *::before, *::after { box-sizing: border-box; }
         body { margin: 0; }
         @keyframes circleExp {
           0%   { transform: scale(0); opacity: .7; }
@@ -535,7 +530,6 @@ export default function ReportsPage() {
         .adv-toggle-btn:hover { border-color: ${acc} !important; color: ${acc} !important; }
       `}</style>
 
-      {animateMode && <span className="anim-circle" />}
 
       <div
         style={{
@@ -543,8 +537,7 @@ export default function ReportsPage() {
           background: pageBg,
           color: txtMain,
           padding: "28px 32px",
-          fontFamily: "'Plus Jakarta Sans', sans-serif",
-          transition: "background .4s, color .4s",
+          fontFamily: "'Geist Variable', system-ui, sans-serif",
         }}
       >
         {/* ── Header ── */}
@@ -592,6 +585,7 @@ export default function ReportsPage() {
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <LiveButton />
             {[
               {
                 icon: dm ? <FiMoon size={20} /> : <FiSun size={20} />,
@@ -645,7 +639,7 @@ export default function ReportsPage() {
                 fontWeight: 700,
                 fontSize: 16,
                 cursor: "pointer",
-                fontFamily: "'Plus Jakarta Sans', sans-serif",
+                fontFamily: "'Geist Variable', system-ui, sans-serif",
                 boxShadow: "0 4px 16px rgba(34,197,94,.4)",
                 transition: "transform .15s, box-shadow .15s",
                 letterSpacing: "-0.01em",
@@ -711,7 +705,7 @@ export default function ReportsPage() {
                   borderRadius: 12,
                   color: txtMain,
                   fontSize: 15,
-                  fontFamily: "'Plus Jakarta Sans', sans-serif",
+                  fontFamily: "'Geist Variable', system-ui, sans-serif",
                   outline: "none",
                   transition: "border-color .2s, box-shadow .2s",
                 }}
@@ -788,7 +782,7 @@ export default function ReportsPage() {
                   cursor: "pointer",
                   fontSize: 14,
                   fontWeight: 600,
-                  fontFamily: "'Plus Jakarta Sans', sans-serif",
+                  fontFamily: "'Geist Variable', system-ui, sans-serif",
                   transition: "border-color .2s, color .2s, background .2s",
                   whiteSpace: "nowrap",
                 }}
@@ -948,7 +942,7 @@ export default function ReportsPage() {
                 background: cardBg,
                 color: txtMain,
                 cursor: "pointer",
-                fontFamily: "'Plus Jakarta Sans', sans-serif",
+                fontFamily: "'Geist Variable', system-ui, sans-serif",
               }}
             >
               ← Prev
@@ -969,7 +963,7 @@ export default function ReportsPage() {
                   background: p === pagination.page ? acc : cardBg,
                   color: p === pagination.page ? "#fff" : txtSub,
                   cursor: "pointer",
-                  fontFamily: "'Plus Jakarta Sans', sans-serif",
+                  fontFamily: "'Geist Variable', system-ui, sans-serif",
                 }}
               >
                 {p}
@@ -989,7 +983,7 @@ export default function ReportsPage() {
                 background: cardBg,
                 color: txtMain,
                 cursor: "pointer",
-                fontFamily: "'Plus Jakarta Sans', sans-serif",
+                fontFamily: "'Geist Variable', system-ui, sans-serif",
               }}
             >
               Next →

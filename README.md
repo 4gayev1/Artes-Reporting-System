@@ -44,6 +44,8 @@ It allows uploading, storing, filtering, and previewing **HTML** and **Allure** 
 - 🔍 Advanced filtering
 - 🗑️ Delete single or multiple reports
 - 🐳 Fully Dockerized (Backend, UI, DB, Storage)
+- 📦 Multi GB Allure reports: streamed upload, extracted once, fast to open
+- 📡 **Live runs**: watch Artes and Artes Mobile tests while they run
 
 ---
 
@@ -61,6 +63,89 @@ Upload a single `.html` file and view it directly in the browser.
 
 ---
 
+## 📦 Large Reports
+
+Reports of several GB upload and open without extra setup. Nothing is held in memory:
+
+- Uploads are streamed to disk and then to MinIO (multipart)
+- Each report is extracted **once**, on upload, into the `reports_data` volume
+- Opening a report serves those files directly (gzip and range requests)
+- Reports uploaded with an older version are restored from MinIO the first time they are opened
+
+Artes and Artes Mobile use `PUT /report/stream` automatically. The old `POST /report` still works.
+
+> A single file HTML report (`--singleFileReport`) of several hundred MB still has to be parsed by the browser as one document. Use the zipped report for very large runs.
+
+---
+
+## 📡 Live Runs
+
+Add `--live` to an Artes or Artes Mobile command and the run appears under **Live** the moment it starts. Every finished test shows up with its steps, error message and screenshots. When the final report is uploaded the live run is replaced by it.
+
+```bash
+npx artes -r --zip --live --uploadReport --reporterURL "http://your-server/api/report"
+```
+
+- `--live` needs `--reporterURL`. If the server cannot be reached the tests run normally
+- Evidence follows the same rules as the final report. Screenshots, videos and traces appear for failed tests, and for passed tests too when Artes runs with `--reportSuccess`. Traces need `--reportWithTrace` (`-rwt`)
+- Screenshots and videos are shown inline. A Playwright trace is offered as a download, with a link to the hosted trace viewer when the server is on `https` or `localhost`, and `npx playwright show-trace trace.zip` works anywhere
+- Several runs at once are fine. Each run has its own card and its own counts
+- A run with no activity for 15 minutes is marked as stopped. Runs are removed 24 hours after they end
+
+---
+
+## 🔁 CI/CD
+
+The only change to an existing pipeline is the `--live` flag. Use the full upload URL (`http://your-server/api/report`) as `--reporterURL`.
+
+### GitHub Actions
+
+```yaml
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm ci
+      - run: >
+          npx artes -r --zip --live --uploadReport
+          --reporterURL "${{ secrets.ARTES_REPORTER_URL }}"
+          --projectName "shop web" --projectType "Regression"
+          --reportName "e2e #${{ github.run_number }}"
+```
+
+### GitLab CI
+
+```yaml
+e2e:
+  image: node:20
+  script:
+    - npm ci
+    - npx artes -r --zip --live --uploadReport
+      --reporterURL "$ARTES_REPORTER_URL"
+      --projectName "shop web" --projectType "Regression"
+      --reportName "e2e #$CI_PIPELINE_ID"
+```
+
+### Jenkins
+
+```groovy
+sh '''
+  npx artes -r --zip --live --uploadReport \
+    --reporterURL "$ARTES_REPORTER_URL" \
+    --projectName "shop web" --projectType "Regression" \
+    --reportName "e2e #$BUILD_NUMBER"
+'''
+```
+
+### Parallel jobs
+
+Run the same command in each parallel job (matrix, shards, several devices). Every job creates its own live run and its own final report. Give each one a different `--reportName` so they are easy to tell apart.
+
+---
+
 ## 🏗️ System Architecture
 
 ```text
@@ -68,11 +153,14 @@ UI(nginx)
    |
 Backend (Node.js / Express)
    |
-PostgreSQL (metadata) + MinIO (files)
+PostgreSQL (metadata) + MinIO (files) + reports_data volume (extracted reports, live results)
 ```
 
-- **PostgreSQL** stores report metadata
-- **MinIO** stores HTML & ZIP files (S3 compatible)
+- **PostgreSQL** stores report metadata and live runs
+- **MinIO** stores the original HTML & ZIP files (S3 compatible)
+- **reports_data** volume holds extracted reports, which are served as static files
+
+A diagram of the whole flow is in [docs/how-it-works.md](docs/how-it-works.md).
 
 ---
 
@@ -106,6 +194,19 @@ CREATE TABLE IF NOT EXISTS status (
   pipeline_url         VARCHAR(255),
   pipeline_name        VARCHAR(100),
   pipeline_build_order INTEGER
+);
+
+-- created by the service on start, nothing to run by hand
+CREATE TABLE IF NOT EXISTS live_runs (
+  id          UUID PRIMARY KEY,
+  name        VARCHAR(255) NOT NULL,
+  project     VARCHAR(100) DEFAULT 'other',
+  type        VARCHAR(50)  DEFAULT 'other',
+  status      VARCHAR(20)  DEFAULT 'running', -- running | finished | aborted
+  started_at  TIMESTAMP DEFAULT NOW(),
+  updated_at  TIMESTAMP DEFAULT NOW(),
+  finished_at TIMESTAMP,
+  report_id   UUID
 );
 ```
 
@@ -196,6 +297,43 @@ POST /report
 
 ---
 
+### Upload Report (streaming, any size)
+
+```http
+PUT /report/stream?name=my-report&project=web&type=ui&ext=zip
+```
+
+**Content-Type:** `application/octet-stream` (the raw file is the body)
+
+| Query Param          | Required | Description                                              |
+| -------------------- | -------- | -------------------------------------------------------- |
+| name                 | ✅       | Report name                                              |
+| ext                  | ❌       | `zip` (default) or `html`                                |
+| type                 | ❌       | Report type, default: `unknown`                          |
+| project              | ❌       | Project name, default: `unknown`                         |
+| live_id              | ❌       | Id of a live run. The run is replaced by this report     |
+| failed, passed, ...  | ❌       | Counts for `html` files. Allure zips carry their own     |
+
+Returns the same JSON as `POST /report`.
+
+---
+
+### Live Runs
+
+| Request                              | Description                                                     |
+| ------------------------------------ | --------------------------------------------------------------- |
+| `POST /live`                         | Start a run. Body: `{ "name", "project", "type" }`, returns `id`  |
+| `PUT /live/:id/files/:name`          | Send one allure result or attachment file (raw body)            |
+| `POST /live/:id/finish`              | End the run. Body: `{ "status": "finished" }` or `"aborted"`      |
+| `GET /live`                          | Runs that are active or recently ended                          |
+| `GET /live/:id`                      | One run with all its tests so far                               |
+| `GET /live/:id/files/:name`          | Screenshot, video or other attachment of a run                  |
+| `GET /live/stream`                   | Server sent events: `run`, `counts`, `removed`                  |
+| `GET /live/:id/events`               | Server sent events: `snapshot`, `test`, `finished`, `report`     |
+| `DELETE /live/:id`                   | Remove a run                                                    |
+
+---
+
 ### Upload Logo
 
 ```http
@@ -255,8 +393,10 @@ services:
     restart: unless-stopped
     expose:
       - "4010"
+    environment:
+      DATA_DIR: /data
     volumes:
-      - ./src/temp:/usr/src/app/src/temp
+      - reports_data:/data
     depends_on:
       - db
       - minio
@@ -291,7 +431,8 @@ services:
       - db_data:/var/lib/postgresql/data
 
   minio:
-    image: minio/minio
+    image: chainguard/minio # minio/minio is no longer published on Docker Hub
+    user: root
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
@@ -303,19 +444,10 @@ services:
     volumes:
       - minio_data:/data
 
-  minio-init:
-    image: minio/mc
-    depends_on:
-      - minio
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set local http://minio:9000 artes artes123 &&
-      mc mb -p local/artes-reports
-      "
-
 volumes:
   db_data:
   minio_data:
+  reports_data:
 ```
 
 ### Run
@@ -429,6 +561,8 @@ cd artes-reporting-system
 > The following commands build images for **linux/amd64** and **linux/arm64** and push them to Docker Hub.
 
 ##### Nginx Image
+
+> Rebuild this one after every change to `nginx/nginx.conf`. The large report and live run settings live there.
 
 ```bash
 docker buildx build --platform=linux/amd64,linux/arm64 -t yourDockerHubUser/artes-nginx --push .

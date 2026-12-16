@@ -87,7 +87,7 @@ function ComboSelect({
             fontSize: 14,
             fontWeight: 500,
             outline: "none",
-            fontFamily: "'Plus Jakarta Sans', sans-serif",
+            fontFamily: "'Geist Variable', system-ui, sans-serif",
             transition: "border-color .2s, box-shadow .2s",
             boxShadow: open ? `0 0 0 3px ${acc}22` : "none",
             boxSizing: "border-box",
@@ -149,7 +149,7 @@ function ComboSelect({
                 padding: "9px 14px",
                 cursor: "pointer",
                 fontSize: 14,
-                fontFamily: "'Plus Jakarta Sans', sans-serif",
+                fontFamily: "'Geist Variable', system-ui, sans-serif",
                 color: inputVal === opt ? acc : dark ? "#f1f5f9" : "#0f172a",
                 fontWeight: inputVal === opt ? 700 : 400,
                 background: inputVal === opt ? `${acc}18` : "transparent",
@@ -250,7 +250,7 @@ export default function AddReportModal({
     fontSize: 14,
     fontWeight: 500,
     outline: "none",
-    fontFamily: "'Plus Jakarta Sans', sans-serif",
+    fontFamily: "'Geist Variable', system-ui, sans-serif",
     transition: "border-color .2s, box-shadow .2s",
     boxSizing: "border-box",
   };
@@ -278,9 +278,7 @@ export default function AddReportModal({
 
   return (
     <>
-      <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
-        @keyframes modalIn { from{opacity:0;transform:translateY(14px) scale(.97)} to{opacity:1;transform:translateY(0) scale(1)} }
+      <style>{`        @keyframes modalIn { from{opacity:0;transform:translateY(14px) scale(.97)} to{opacity:1;transform:translateY(0) scale(1)} }
         @keyframes spin     { to { transform: rotate(360deg); } }
         .modal-box { animation: modalIn .22s cubic-bezier(.34,1.56,.64,1) both; }
         .modal-box::-webkit-scrollbar { width: 5px; }
@@ -317,7 +315,7 @@ export default function AddReportModal({
             maxHeight: "90vh",
             overflowY: "auto",
             boxShadow: dm ? "0 24px 80px #000000aa" : "0 24px 80px #00000022",
-            fontFamily: "'Plus Jakarta Sans', sans-serif",
+            fontFamily: "'Geist Variable', system-ui, sans-serif",
             position: "relative",
           }}
         >
@@ -520,7 +518,7 @@ export default function AddReportModal({
                   background: inputB,
                   color: sub,
                   cursor: "pointer",
-                  fontFamily: "'Plus Jakarta Sans', sans-serif",
+                  fontFamily: "'Geist Variable', system-ui, sans-serif",
                   transition: "background .15s",
                 }}
               >
@@ -540,7 +538,7 @@ export default function AddReportModal({
                   color: "#fff",
                   border: "none",
                   cursor: loading ? "not-allowed" : "pointer",
-                  fontFamily: "'Plus Jakarta Sans', sans-serif",
+                  fontFamily: "'Geist Variable', system-ui, sans-serif",
                   boxShadow: "0 4px 14px #22c55e44",
                   transition: "transform .15s, box-shadow .15s",
                 }}

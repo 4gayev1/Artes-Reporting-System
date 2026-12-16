@@ -1,5 +1,6 @@
 const pool = require("../db/db");
 const { minioClient } = require("../minioClient");
+const { reportDir, rmQuiet } = require("../lib/storage");
 
 async function deleteById(req, res) {
   try {
@@ -22,6 +23,7 @@ async function deleteById(req, res) {
 
     await minioClient.removeObject(bucket, objectName);
     await pool.query("DELETE FROM reports WHERE id = $1", [id]);
+    rmQuiet(reportDir(id));
 
     res.json({ message: "Report deleted successfully" });
   } catch (err) {

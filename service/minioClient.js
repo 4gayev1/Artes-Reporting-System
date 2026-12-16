@@ -40,6 +40,17 @@ async function ensureBucket() {
   console.log(`Bucket policy applied for "${bucket}"`);
 }
 
-ensureBucket().catch(console.error);
+// MinIO may still be starting when the service boots, so retry for a while.
+(async () => {
+  for (let i = 1; i <= 30; i++) {
+    try {
+      await ensureBucket();
+      return;
+    } catch (err) {
+      if (i === 30) return console.error(err);
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+})();
 
 module.exports = { minioClient, MinioConf };
