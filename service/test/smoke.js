@@ -27,9 +27,11 @@ const fakePool = new Pool();
 
 const objects = path.join(work, "minio");
 fs.mkdirSync(objects, { recursive: true });
+const meta = {};
 const fakeMinio = {
   minioClient: {
-    fPutObject: async (_b, name, file) => {
+    fPutObject: async (_b, name, file, md) => {
+      if (md && md["Content-Type"]) meta[name] = md["Content-Type"];
       const dest = path.join(objects, name.replace(/[\\/:]/g, "_"));
       await pipeline(fs.createReadStream(file), fs.createWriteStream(dest));
     },
@@ -37,7 +39,12 @@ const fakeMinio = {
       await pipeline(fs.createReadStream(path.join(objects, name.replace(/[\\/:]/g, "_"))), fs.createWriteStream(file));
     },
     removeObject: async () => {},
-    statObject: async (_b, name) => ({ size: fs.statSync(path.join(objects, name.replace(/[\\/:]/g, "_"))).size, metaData: { "content-type": "application/zip" } }),
+    statObject: async (_b, name) => {
+      const p = path.join(objects, name.replace(/[\\/:]/g, "_"));
+      if (!fs.existsSync(p)) throw Object.assign(new Error("Not Found"), { code: "NotFound" });
+      const st = fs.statSync(p);
+      return { size: st.size, etag: String(st.mtimeMs), lastModified: st.mtime, metaData: { "content-type": meta[name] || "application/zip" } };
+    },
     getObject: async (_b, name) => fs.createReadStream(path.join(objects, name.replace(/[\\/:]/g, "_"))),
     bucketExists: async () => true,
     makeBucket: async () => {},
@@ -45,7 +52,9 @@ const fakeMinio = {
     putObject: async () => {},
     listObjectsV2: () => ({ [Symbol.asyncIterator]: async function* () {}, on() {} }),
   },
-  MinioConf: { port: 9000 },
+  MinioConf: { port: 9000, endPoint: "minio" },
+  whenMinioReady: async () => {},
+  REPORTS_BUCKET: "artes-reports",
 };
 const origLoad = Module._load;
 Module._load = function (request, parent, ...rest) {
@@ -151,7 +160,7 @@ async function buildZip(file, mb) {
   const plain = JSON.parse((await request(port, "GET", "/reports")).body).reports.find((r) => r.id === id);
   ok(plain.report.startsWith("http://") && plain.report.endsWith(`/api/preview/${id}`), "report link is http without a proxy");
   const logo = JSON.parse((await request(port, "GET", "/logo-url", { headers: behindTls })).body);
-  ok(logo.url === "https://ars.example.com/api/logo", "logo link is https behind an https proxy");
+  ok(/^https:\/\/ars\.example\.com\/api\/logo\?v=/.test(logo.url), "logo link is https behind an https proxy");
 
   const dl = await request(port, "GET", `/download/${id}`);
   ok(dl.status === 200 && dl.body.length === size, "download streams the original zip");
@@ -186,6 +195,32 @@ async function buildZip(file, mb) {
   fs.writeFileSync(evilPath, Buffer.from(fs.readFileSync(evilPath).toString("latin1").split("AAAAAAAAA/").join("../../..//"), "latin1"));
   const bad = await request(port, "PUT", "/report/stream?name=evil&ext=zip", { body: fs.createReadStream(evilPath) });
   ok(bad.status === 500 && !fs.existsSync(path.join(work, "escaped.txt")), "path traversal in archive is rejected");
+
+  // ---- 4b. logo: default, change through the API, cache-busting version
+  const logo1 = await request(port, "GET", "/logo");
+  const bundled = fs.readFileSync(path.join(__dirname, "../assets/ars-logo.png"));
+  ok(logo1.status === 200 && logo1.headers["content-type"] === "image/png" && logo1.body.equals(bundled), "default logo is served on a fresh install");
+  const v1 = JSON.parse((await request(port, "GET", "/logo-url")).body).url;
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/></svg>');
+  const lb = "----logo" + Date.now();
+  const logoBody = Buffer.concat([
+    Buffer.from(`--${lb}\r\nContent-Disposition: form-data; name="file"; filename="brand.svg"\r\nContent-Type: image/svg+xml\r\n\r\n`),
+    svg,
+    Buffer.from(`\r\n--${lb}--\r\n`),
+  ]);
+  const logoUp = await request(port, "POST", "/logo", { body: logoBody, headers: { "Content-Type": `multipart/form-data; boundary=${lb}` } });
+  ok(logoUp.status === 200, "logo can be changed through the API");
+  const logo2 = await request(port, "GET", "/logo");
+  ok(logo2.headers["content-type"] === "image/svg+xml" && logo2.body.equals(svg), "the new logo is served after the change");
+  const v2 = JSON.parse((await request(port, "GET", "/logo-url")).body).url;
+  ok(v1 !== v2 && /\/api\/logo\?v=/.test(v2), "logo URL changes with the logo, so browsers show the new one at once");
+  const badB = "----bad" + Date.now();
+  const badLogo = await request(port, "POST", "/logo", {
+    body: Buffer.from(`--${badB}\r\nContent-Disposition: form-data; name="file"; filename="x.exe"\r\n\r\nMZ\r\n--${badB}--\r\n`),
+    headers: { "Content-Type": `multipart/form-data; boundary=${badB}` },
+  });
+  ok(badLogo.status === 400, "non image files are refused as logo");
+  ok(fs.readdirSync(dirs.uploads).length === 0, "uploaded logo files do not stay in the upload folder");
 
   // ---- 5. live run ---------------------------------------------------------
   const created = JSON.parse((await request(port, "POST", "/live", { body: JSON.stringify({ name: "nightly", project: "web" }), headers: { "Content-Type": "application/json" } })).body);

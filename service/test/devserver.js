@@ -35,7 +35,9 @@ const minio = {
     putObject: async () => {},
     listObjectsV2: () => ({ [Symbol.asyncIterator]: async function* () {}, on() {} }),
   },
-  MinioConf: { port: 9000 },
+  MinioConf: { port: 9000, endPoint: "minio" },
+  whenMinioReady: async () => {},
+  REPORTS_BUCKET: "artes-reports",
 };
 const load = Module._load;
 Module._load = function (req, ...rest) {
