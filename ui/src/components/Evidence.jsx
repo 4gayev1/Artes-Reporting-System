@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { FiDownload, FiFileText, FiFilm, FiImage, FiLayers, FiPlay, FiX } from "react-icons/fi";
 import { liveFileUrl } from "../api";
 import { useColors } from "./LiveParts";
+import { TextBlock } from "./StepTree";
 
 export const TRACE = "application/vnd.allure.playwright-trace";
 
@@ -9,6 +10,8 @@ export function kindOf(a) {
   if (a.type === TRACE) return "trace";
   if (a.type?.startsWith("image/")) return "image";
   if (a.type?.startsWith("video/")) return "video";
+  // API tests attach requests, responses, headers, cURL commands: text or JSON
+  if (!a.type || /^text\//.test(a.type) || /json|xml|yaml|javascript|x-www-form-urlencoded/i.test(a.type)) return "text";
   return "file";
 }
 
@@ -138,9 +141,17 @@ export function EvidenceModal({ runId, items, index, onIndex, onClose }) {
         <code style={{ display: "block", marginTop: 8 }}>npx playwright show-trace trace.zip</code>
       </div>
     );
+  } else if (kind === "text") {
+    body = (
+      <div style={{ width: "100%", height: "100%", overflow: "auto" }}>
+        <TextBlock key={url} url={url} type={a.type} full />
+      </div>
+    );
   } else {
     body = (
-      <iframe key={url} title={a.name} src={url} style={{ width: "100%", height: "100%", border: "none", borderRadius: 8, background: "#fff" }} />
+      <div style={{ color: t.txtSub, fontSize: 15 }}>
+        This file cannot be shown here. Use <b>Download</b> to open it.
+      </div>
     );
   }
 

@@ -3,7 +3,8 @@ import { Link, useParams } from "react-router-dom";
 import { FiAlertTriangle, FiArrowLeft, FiCheckCircle, FiChevronRight, FiExternalLink, FiMinusCircle, FiXCircle } from "react-icons/fi";
 import PageShell from "../components/PageShell";
 import { Card, Counts, Empty, RunStatus, STATUS_KEYS, STATUS_LABEL, StatusBar, passRate, useColors } from "../components/LiveParts";
-import { EvidenceModal, EvidenceThumb } from "../components/Evidence";
+import { EvidenceModal, EvidenceThumb, kindOf } from "../components/Evidence";
+import { AttachmentRow, StepTree, allAttachments } from "../components/StepTree";
 
 const ICON = { passed: FiCheckCircle, failed: FiXCircle, broken: FiAlertTriangle, skipped: FiMinusCircle, unknown: FiAlertTriangle };
 
@@ -46,8 +47,17 @@ function TestRow({ runId, test }) {
   const { t, status } = useColors();
   const failing = test.status === "failed" || test.status === "broken";
   const [open, setOpen] = useState(failing);
-  const [viewing, setViewing] = useState(null); // index into test.attachments
+  const [viewing, setViewing] = useState(null); // attachment shown full screen
   const ms = test.start && test.stop ? test.stop - test.start : null;
+
+  const items = useMemo(() => allAttachments(test), [test]);
+  const openAttachment = (att) => {
+    const i = items.findIndex((x) => x.source === att.source);
+    setViewing(i >= 0 ? i : null);
+  };
+  // screenshots, videos and traces from hooks keep their previews; text from hooks becomes rows
+  const media = (test.attachments || []).filter((x) => ["image", "video", "trace"].includes(kindOf(x)));
+  const otherTestAtts = (test.attachments || []).filter((x) => !media.includes(x));
 
   return (
     <li style={{ borderBottom: `1.5px solid ${t.bdr}`, listStyle: "none" }}>
@@ -66,27 +76,30 @@ function TestRow({ runId, test }) {
       </button>
 
       {open && (
-        <div style={{ padding: "0 20px 18px 62px", display: "flex", flexDirection: "column", gap: 14 }}>
+        <div style={{ padding: "0 20px 18px 48px", display: "flex", flexDirection: "column", gap: 12 }}>
           {test.message && (
             <pre style={{ margin: 0, padding: 12, borderRadius: 10, whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontFamily: "'Geist Mono Variable', monospace", fontSize: 13, border: `1.5px solid ${failing ? status.failed : t.bdr}`, color: failing ? status.failed : t.txtSub }}>
               {test.message}
             </pre>
           )}
-          {test.steps.length > 0 && (
-            <ol style={{ margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 }}>
-              {test.steps.map((s, i) => (
-                <li key={i} style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 14, paddingLeft: s.depth * 16, listStyle: "none" }}>
-                  <StatusIcon status={s.status} size={14} />
-                  <span style={{ overflowWrap: "anywhere" }}>{s.name}</span>
-                </li>
-              ))}
-            </ol>
-          )}
-          {test.attachments.length > 0 && (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-start" }}>
-              {test.attachments.map((a, i) => (
-                <EvidenceThumb key={`${a.source}-${i}`} runId={runId} a={a} onOpen={() => setViewing(i)} />
-              ))}
+          {test.steps.length > 0 && <StepTree runId={runId} steps={test.steps} onOpen={openAttachment} />}
+          {(media.length > 0 || otherTestAtts.length > 0) && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <span style={{ fontSize: 13, fontWeight: 600, color: t.txtMut }}>Attachments</span>
+              {media.length > 0 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-start" }}>
+                  {media.map((x, i) => (
+                    <EvidenceThumb key={`${x.source}-${i}`} runId={runId} a={x} onOpen={() => openAttachment(x)} />
+                  ))}
+                </div>
+              )}
+              {otherTestAtts.length > 0 && (
+                <ul style={{ margin: 0, padding: 0 }}>
+                  {otherTestAtts.map((x, i) => (
+                    <AttachmentRow key={`${x.source}-${i}`} runId={runId} a={x} onOpen={openAttachment} />
+                  ))}
+                </ul>
+              )}
             </div>
           )}
           {test.trace && (
@@ -97,8 +110,8 @@ function TestRow({ runId, test }) {
           )}
         </div>
       )}
-      {viewing !== null && test.attachments[viewing] && (
-        <EvidenceModal runId={runId} items={test.attachments} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} />
+      {viewing !== null && items[viewing] && (
+        <EvidenceModal runId={runId} items={items} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} />
       )}
     </li>
   );
