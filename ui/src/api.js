@@ -32,5 +32,7 @@ export const deleteFilteredReports = (filters) =>
 export default api;
 
 export const getLiveRuns = () => api.get("/live");
+export const getLiveTests = (id, params) => api.get(`/live/${id}/tests`, { params });
+export const getLiveTest = (id, uuid) => api.get(`/live/${id}/tests/${encodeURIComponent(uuid)}`);
 export const liveFileUrl = (id, name) =>
   `/api/live/${id}/files/${encodeURIComponent(name)}`;

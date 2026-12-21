@@ -36,10 +36,24 @@ const getRun = wrap(async (req, res) => {
 const streamList = (req, res) => live.subscribeList(res);
 
 const streamRun = wrap(async (req, res) => {
-  const snap = await live.snapshot(req.params.id);
-  if (!snap) return res.status(404).json({ error: "Run not found" });
+  const info = await live.runInfo(req.params.id);
+  if (!info) return res.status(404).json({ error: "Run not found" });
   live.subscribeRun(req.params.id, res);
-  res.write(`event: snapshot\ndata: ${JSON.stringify(snap)}\n\n`);
+  res.write(`event: snapshot\ndata: ${JSON.stringify(info)}\n\n`);
+});
+
+// GET /live/:id/tests?offset=0&limit=50&status=failed&q=login
+const listTests = wrap(async (req, res) => {
+  const page = await live.listTests(req.params.id, req.query);
+  if (!page) return res.status(404).json({ error: "Run not found" });
+  res.json(page);
+});
+
+// GET /live/:id/tests/:uuid
+const getTest = wrap(async (req, res) => {
+  const test = await live.getTest(req.params.id, req.params.uuid);
+  if (!test) return res.status(404).json({ error: "Test not found" });
+  res.json(test);
 });
 
 const putFile = wrap(async (req, res) => {
@@ -92,6 +106,8 @@ module.exports = {
   getRun,
   streamList,
   streamRun,
+  listTests,
+  getTest,
   putFile,
   getFile,
   finishRun,

@@ -259,6 +259,42 @@ async function listRuns() {
   return rows.map(withCounts);
 }
 
+/** What the run page list needs for one row. Steps and attachments load when a row is opened. */
+function light(t) {
+  return { uuid: t.uuid, name: t.name, status: t.status, start: t.start, stop: t.stop, feature: t.feature };
+}
+
+const byNewest = (a, b) => (b.stop || b.start || 0) - (a.stop || a.start || 0) || (a.uuid < b.uuid ? -1 : 1);
+
+/** One page of tests, newest first, filtered by status and by name. */
+async function listTests(id, { offset = 0, limit = 50, status = "", q = "" } = {}) {
+  const run = await getRun(id);
+  if (!run) return null;
+  const map = loadTests(id);
+  const needle = String(q || "").trim().toLowerCase();
+  let rows = [...map.values()];
+  if (status && status !== "all") rows = rows.filter((t) => t.status === status);
+  if (needle) rows = rows.filter((t) => (t.name || "").toLowerCase().includes(needle) || (t.feature || "").toLowerCase().includes(needle));
+  rows.sort(byNewest);
+  const size = Math.min(Math.max(Number(limit) || 50, 1), 200);
+  const from = Math.max(Number(offset) || 0, 0);
+  return { total: rows.length, offset: from, tests: rows.slice(from, from + size).map(light), counts: counts(map) };
+}
+
+/** Everything about one test: steps, attachments, error. */
+async function getTest(id, uuid) {
+  const run = await getRun(id);
+  if (!run) return null;
+  return loadTests(id).get(uuid) || null;
+}
+
+/** The run with its counts, without the tests (first message of the run page). */
+async function runInfo(id) {
+  const run = await getRun(id);
+  if (!run) return null;
+  return { run: { ...run, counts: counts(loadTests(id)) } };
+}
+
 async function snapshot(id) {
   const run = await getRun(id);
   if (!run) return null;
@@ -290,7 +326,7 @@ async function onFile(runId, filename) {
         known.message = `${err.name} hook failed: ${err.message}`.slice(0, 2000);
         known.trace = err.trace?.slice(0, 4000) || known.trace;
       }
-      publishRun(runId, "test", { test: known, counts: counts(map) });
+      publishRun(runId, "test", { test: light(known), counts: counts(map) });
     }
     return;
   }
@@ -307,7 +343,7 @@ async function onFile(runId, filename) {
   const s = summarize(filename, json, fixtures.get(runId)?.get(json.uuid), hookErrors.get(runId)?.get(json.uuid), liveDir(runId));
   map.set(s.uuid, s);
   const c = counts(map);
-  publishRun(runId, "test", { test: s, counts: c });
+  publishRun(runId, "test", { test: light(s), counts: c });
   publishList("counts", { id: runId, counts: c });
 }
 
@@ -414,6 +450,9 @@ module.exports = {
   createRun,
   listRuns,
   snapshot,
+  runInfo,
+  listTests,
+  getTest,
   getRun,
   onFile,
   finishRun,

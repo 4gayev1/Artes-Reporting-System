@@ -710,6 +710,35 @@ paths:
         "200":
           description: Run removed
 
+  /api/live/{id}/tests:
+    get:
+      summary: One page of the tests of a live run (newest first)
+      tags: [Live]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+        - { in: query, name: offset, schema: { type: integer, default: 0 } }
+        - { in: query, name: limit, schema: { type: integer, default: 50, maximum: 200 } }
+        - { in: query, name: status, schema: { type: string, enum: [all, passed, failed, broken, skipped, unknown] } }
+        - { in: query, name: q, schema: { type: string }, description: Part of the test name or feature, case insensitive }
+      responses:
+        "200":
+          description: "{ total, offset, tests: [{ uuid, name, status, start, stop, feature }], counts }"
+        "404":
+          description: Run not found
+
+  /api/live/{id}/tests/{uuid}:
+    get:
+      summary: One test of a live run with its steps, attachments and error
+      tags: [Live]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+        - { in: path, name: uuid, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The test
+        "404":
+          description: Run or test not found
+
   /api/live/{id}/events:
     get:
       summary: Server sent events for one run

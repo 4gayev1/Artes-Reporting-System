@@ -72,7 +72,7 @@ Live URL: https://your-server/live/3f1c0e9a-...
 Report URL: https://your-server/api/preview/8b2d...
 ```
 
- Every finished test shows up with its steps, error message and screenshots. When the run ends, `--live` generates, zips and uploads the report by itself and prints its `Report URL`. The run then leaves the Live screen and its page points to the report.
+ Every finished test shows up with its steps, error message and screenshots. The run page loads 50 tests at a time while you scroll, and the name search and status filter run on the server, so runs with thousands of tests stay fast. When the run ends, `--live` generates, zips and uploads the report by itself and prints its `Report URL`. The run then leaves the Live screen and its page points to the report.
 
 ```bash
 npx artes --live --reporterURL "http://your-server/api/report"

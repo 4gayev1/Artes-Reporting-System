@@ -299,6 +299,46 @@ async function buildZip(file, mb) {
   const second = JSON.parse((await request(port, "GET", `/live/${created.id}`)).body).tests.find((t) => t.uuid === "u2");
   ok(second && second.attachments.some((a) => a.source === "s2-attachment.png"), "attachments are found when the container arrives first");
 
+  // ---- paged test list: big runs are never sent whole
+  const big = JSON.parse((await request(port, "POST", "/live", { body: JSON.stringify({ name: "paging run" }), headers: { "Content-Type": "application/json" } })).body);
+  for (let i = 0; i < 130; i++) {
+    const st = i % 10 === 0 ? "failed" : "passed";
+    const res = { uuid: `p${i}`, name: i % 25 === 0 ? `Checkout flow ${i}` : `Scenario ${i}`, status: st, start: 1000 + i, stop: 2000 + i, labels: [{ name: "feature", value: "Paging" }], steps: [{ name: "Given a step", status: st, attachments: [] }] };
+    await request(port, "PUT", `/live/${big.id}/files/p${i}-result.json`, { body: JSON.stringify(res) });
+  }
+  const page1 = JSON.parse((await request(port, "GET", `/live/${big.id}/tests?limit=50`)).body);
+  ok(page1.total === 130 && page1.tests.length === 50, "first page holds 50 of 130 tests");
+  ok(page1.tests[0].uuid === "p129" && page1.tests[49].uuid === "p80", "newest first");
+  ok(page1.tests.every((x) => !("steps" in x) && !("attachments" in x)), "list rows carry no steps or attachments");
+  const page3 = JSON.parse((await request(port, "GET", `/live/${big.id}/tests?offset=100&limit=50`)).body);
+  ok(page3.tests.length === 30 && page3.tests[29].uuid === "p0", "last page holds the rest");
+  const failedOnly = JSON.parse((await request(port, "GET", `/live/${big.id}/tests?status=failed&limit=200`)).body);
+  ok(failedOnly.total === 13 && failedOnly.tests.every((x) => x.status === "failed"), "status filter runs on the server");
+  const named = JSON.parse((await request(port, "GET", `/live/${big.id}/tests?q=checkout`)).body);
+  ok(named.total === 6 && named.tests.every((x) => /checkout/i.test(x.name)), "name search runs on the server (case insensitive)");
+  const byFeature = JSON.parse((await request(port, "GET", `/live/${big.id}/tests?q=paging&limit=1`)).body);
+  ok(byFeature.total === 130 && byFeature.tests.length === 1, "search also matches the feature, limit is respected");
+  const one = JSON.parse((await request(port, "GET", `/live/${big.id}/tests/p7`)).body);
+  ok(one.uuid === "p7" && one.steps.length === 1, "one test with its steps loads on demand");
+  ok((await request(port, "GET", `/live/${big.id}/tests/nope`)).status === 404, "unknown test is a 404");
+  const firstMsg = await new Promise((resolve) => {
+    let buf = "";
+    const r = http.get({ port, path: `/live/${big.id}/events` }, (res) => {
+      res.setEncoding("utf8");
+      res.on("data", (d) => {
+        buf += d;
+        const m = buf.match(/event: snapshot\ndata: (.*)\n/);
+        if (m) {
+          r.destroy();
+          resolve(JSON.parse(m[1]));
+        }
+      });
+    });
+    r.on("error", () => {});
+  });
+  ok(firstMsg.run && firstMsg.run.counts.total === 130 && !("tests" in firstMsg), "the run page's first live message has counts, not the tests");
+  await request(port, "DELETE", `/live/${big.id}`);
+
   // finish by uploading the final report linked to the run
   const fin = await request(port, "PUT", `/report/stream?name=nightly&ext=html&live_id=${created.id}`, { body: Buffer.from("<html>final</html>") });
   ok(fin.status === 200, "final report upload with live_id succeeds");
