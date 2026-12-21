@@ -4,7 +4,8 @@ const { v4: uuidv4 } = require("uuid");
 const pool = require("../db/db");
 const { dirs, liveDir, rmQuiet } = require("./storage");
 
-const STALE_MINUTES = 15; // running run with no traffic for this long becomes "aborted"
+const STALE_MINUTES = 15; // running run with no traffic for this long becomes "aborted" (clients without heartbeat)
+const HEARTBEAT_STALE_SECONDS = 120; // clients that send a heartbeat (every 30 s): a missing one means the job is gone
 const KEEP_HOURS = 24; // finished runs without an uploaded report are kept this long
 
 // runId -> Map(testUuid -> summary)
@@ -34,6 +35,7 @@ async function migrate() {
           finished_at TIMESTAMP,
           report_id   UUID
         );`);
+      await pool.query("ALTER TABLE live_runs ADD COLUMN IF NOT EXISTS heartbeat_at TIMESTAMP");
       return;
     } catch (err) {
       if (i === 29) throw err;
@@ -309,6 +311,15 @@ async function onFile(runId, filename) {
   publishList("counts", { id: runId, counts: c });
 }
 
+/** The client is still running. Returns false when the run is not running anymore. */
+async function heartbeat(id) {
+  const { rows } = await pool.query(
+    "UPDATE live_runs SET heartbeat_at = NOW() WHERE id = $1 AND status = 'running' RETURNING id",
+    [id],
+  );
+  return rows.length > 0;
+}
+
 async function finishRun(id, status = "finished") {
   const { rows } = await pool.query(
     `UPDATE live_runs SET status = $2, finished_at = NOW(), updated_at = NOW()
@@ -358,8 +369,11 @@ async function housekeeping() {
     const stale = await pool.query(
       `SELECT id FROM live_runs
         WHERE status = 'running'
-          AND updated_at < NOW() - ($1 || ' minutes')::interval`,
-      [String(STALE_MINUTES)],
+          AND (
+            (heartbeat_at IS NULL AND updated_at < NOW() - ($1 || ' minutes')::interval)
+            OR heartbeat_at < NOW() - ($2 || ' seconds')::interval
+          )`,
+      [String(STALE_MINUTES), String(HEARTBEAT_STALE_SECONDS)],
     );
     for (const r of stale.rows) await finishRun(r.id, "aborted");
 
@@ -403,6 +417,7 @@ module.exports = {
   getRun,
   onFile,
   finishRun,
+  heartbeat,
   attachReport,
   deleteRun,
   subscribeRun,

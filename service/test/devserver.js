@@ -66,7 +66,7 @@ const call = (port, method, url, body, headers) =>
     id UUID PRIMARY KEY, name VARCHAR(255) NOT NULL, project VARCHAR(100) DEFAULT 'other',
     type VARCHAR(50) DEFAULT 'other', status VARCHAR(20) DEFAULT 'running',
     started_at TIMESTAMP DEFAULT NOW(), updated_at TIMESTAMP DEFAULT NOW(),
-    finished_at TIMESTAMP, report_id UUID)`);
+    finished_at TIMESTAMP, report_id UUID, heartbeat_at TIMESTAMP)`);
 
   const api = express.Router();
   api.get("/logo-url", (req, res) => res.json({ url: "/ars-logo.png" }));

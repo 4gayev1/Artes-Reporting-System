@@ -55,6 +55,7 @@ router.get("/live/:id/events", live.streamRun);
 router.put("/live/:id/files/:name", live.putFile);
 router.get("/live/:id/files/:name", live.getFile);
 router.post("/live/:id/finish", live.finishRun);
+router.post("/live/:id/heartbeat", live.heartbeat);
 router.delete("/live/:id", live.deleteRun);
 
 router.patch("/report/:id", changeReportName);

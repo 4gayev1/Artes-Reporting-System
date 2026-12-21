@@ -69,6 +69,11 @@ const getFile = (req, res) => {
   });
 };
 
+const heartbeat = wrap(async (req, res) => {
+  const ok = await live.heartbeat(req.params.id);
+  res.status(ok ? 204 : 409).end();
+});
+
 const finishRun = wrap(async (req, res) => {
   const status = req.body?.status === "aborted" ? "aborted" : "finished";
   const run = await live.finishRun(req.params.id, status);
@@ -90,5 +95,6 @@ module.exports = {
   putFile,
   getFile,
   finishRun,
+  heartbeat,
   deleteRun,
 };

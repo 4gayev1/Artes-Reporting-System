@@ -85,7 +85,7 @@ npx artes --live --reporterURL "http://your-server/api/report"
 - Traces open in the Playwright trace viewer, which is built into the UI image (no internet access needed). Browsers only run it on `https` or `localhost`. On plain `http` the viewer offers the download and `npx playwright show-trace trace.zip`
 - Several runs at once are fine. Each run has its own card and its own counts
 - Live only shows running tests. A run leaves it as soon as it ends, and its live data is deleted once the report is uploaded
-- A run with no activity for 15 minutes is marked as stopped and leaves the Live screen
+- A cancelled or killed job leaves the Live screen by itself: the run is marked as stopped right away, or within about 2 minutes when the whole job was removed (Artes 1.7.30 / Artes Mobile 1.0.5 send a heartbeat). Older clients: after 15 minutes without activity
 
 ---
 

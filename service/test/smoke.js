@@ -113,7 +113,7 @@ async function buildZip(file, mb) {
     id UUID PRIMARY KEY, name VARCHAR(255) NOT NULL, project VARCHAR(100) DEFAULT 'other',
     type VARCHAR(50) DEFAULT 'other', status VARCHAR(20) DEFAULT 'running',
     started_at TIMESTAMP DEFAULT NOW(), updated_at TIMESTAMP DEFAULT NOW(),
-    finished_at TIMESTAMP, report_id UUID)`);
+    finished_at TIMESTAMP, report_id UUID, heartbeat_at TIMESTAMP)`);
   app.use("/", router);
   app.use("/preview", express.static(dirs.reports, { index: false }));
   const server = app.listen(0);
@@ -225,6 +225,10 @@ async function buildZip(file, mb) {
   // ---- 5. live run ---------------------------------------------------------
   const created = JSON.parse((await request(port, "POST", "/live", { body: JSON.stringify({ name: "nightly", project: "web" }), headers: { "Content-Type": "application/json" } })).body);
   ok(created.id && created.status === "running", "live run created");
+  const hb = await request(port, "POST", `/live/${created.id}/heartbeat`, { body: "{}", headers: { "Content-Type": "application/json" } });
+  ok(hb.status === 204, "heartbeat accepted while the run is running");
+  const hbRow = (await fakePool.query("SELECT heartbeat_at FROM live_runs WHERE id = $1", [created.id])).rows[0];
+  ok(Boolean(hbRow && hbRow.heartbeat_at), "heartbeat time is stored");
   ok(/^http:\/\/[^/]+\/live\/[0-9a-f-]{36}$/.test(created.live_url || ""), "live run answer has live_url, like report_url for uploads");
   const viaTls = JSON.parse((await request(port, "POST", "/live", { body: JSON.stringify({ name: "tls check" }), headers: { "Content-Type": "application/json", "X-Forwarded-Proto": "https", "X-Forwarded-Host": "ars.example.com" } })).body);
   ok(viaTls.live_url === `https://ars.example.com/live/${viaTls.id}`, "live_url is https behind an https proxy");
