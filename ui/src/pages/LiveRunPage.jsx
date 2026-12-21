@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useReducer, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { FiAlertTriangle, FiArrowLeft, FiCheckCircle, FiChevronRight, FiExternalLink, FiMinusCircle, FiXCircle } from "react-icons/fi";
+import { FiAlertTriangle, FiArrowLeft, FiCheckCircle, FiChevronRight, FiExternalLink, FiMinusCircle, FiSearch, FiX, FiXCircle } from "react-icons/fi";
 import PageShell from "../components/PageShell";
 import { Card, Counts, Empty, RunStatus, STATUS_KEYS, STATUS_LABEL, StatusBar, passRate, useColors } from "../components/LiveParts";
-import { EvidenceModal, EvidenceThumb } from "../components/Evidence";
+import { EvidenceModal, EvidenceThumb, kindOf } from "../components/Evidence";
+import { AttachmentRow, StepTree, allAttachments } from "../components/StepTree";
+import { getLiveTest, getLiveTests } from "../api";
 
 const ICON = { passed: FiCheckCircle, failed: FiXCircle, broken: FiAlertTriangle, skipped: FiMinusCircle, unknown: FiAlertTriangle };
+const PAGE_SIZE = 50;
 
 function duration(ms) {
   if (ms == null || Number.isNaN(ms)) return "";
@@ -16,15 +19,12 @@ function duration(ms) {
   return m < 60 ? `${m} min ${s % 60} s` : `${Math.floor(m / 60)} h ${m % 60} min`;
 }
 
-function reducer(state, a) {
+function runReducer(state, a) {
   switch (a.type) {
     case "snapshot":
-      return { ...state, loaded: true, run: a.run, tests: new Map(a.tests.map((t) => [t.uuid, t])), counts: a.run.counts };
-    case "test": {
-      const tests = new Map(state.tests);
-      tests.set(a.test.uuid, a.test);
-      return { ...state, tests, counts: a.counts };
-    }
+      return { ...state, loaded: true, run: a.run, counts: a.run.counts };
+    case "counts":
+      return { ...state, counts: a.counts };
     case "finished":
       return { ...state, run: a.run };
     case "report":
@@ -36,17 +36,152 @@ function reducer(state, a) {
   }
 }
 
+const matches = (test, status, q) =>
+  (status === "all" || test.status === status) &&
+  (!q || (test.name || "").toLowerCase().includes(q) || (test.feature || "").toLowerCase().includes(q));
+
+/**
+ * The test list, one page at a time. Only names and statuses are loaded;
+ * steps and attachments load when a row is opened. Search and status filter
+ * run on the server, so the full list is never downloaded.
+ */
+function useLiveTests(runId, status, query) {
+  const q = query.trim().toLowerCase();
+  const [list, setList] = useState({ items: [], total: 0, loading: true, error: false, done: false });
+  const offset = useRef(0);
+  const request = useRef(0);
+  const busy = useRef(false);
+
+  const load = useCallback(
+    (reset) => {
+      if (busy.current && !reset) return;
+      const id = ++request.current;
+      busy.current = true;
+      if (reset) offset.current = 0;
+      setList((l) => ({ ...(reset ? { items: [], total: 0, done: false } : l), loading: true, error: false }));
+      getLiveTests(runId, { offset: offset.current, limit: PAGE_SIZE, status, q })
+        .then(({ data }) => {
+          if (id !== request.current) return;
+          offset.current += data.tests.length;
+          setList((l) => {
+            const seen = new Set(l.items.map((x) => x.uuid));
+            const items = [...l.items, ...data.tests.filter((x) => !seen.has(x.uuid))];
+            return { items, total: data.total, loading: false, error: false, done: offset.current >= data.total };
+          });
+        })
+        .catch(() => id === request.current && setList((l) => ({ ...l, loading: false, error: true })))
+        .finally(() => {
+          if (id === request.current) busy.current = false;
+        });
+    },
+    [runId, status, q],
+  );
+
+  useEffect(() => load(true), [load]);
+
+  /** A test finished or changed while the page is open. */
+  const onLiveTest = useCallback(
+    (test) => {
+      setList((l) => {
+        const i = l.items.findIndex((x) => x.uuid === test.uuid);
+        const fits = matches(test, status, q);
+        if (i >= 0) {
+          const items = [...l.items];
+          if (fits) items[i] = test;
+          else items.splice(i, 1);
+          return { ...l, items, total: fits ? l.total : l.total - 1 };
+        }
+        if (!fits) return l;
+        offset.current += 1; // the server list now has one more row before the next page
+        return { ...l, items: [test, ...l.items], total: l.total + 1 };
+      });
+    },
+    [status, q],
+  );
+
+  return { ...list, loadMore: () => load(false), retry: () => load(true), onLiveTest };
+}
+
 function StatusIcon({ status, size = 16 }) {
   const { status: colors } = useColors();
   const Icon = ICON[status] || FiAlertTriangle;
   return <Icon size={size} color={colors[status] || colors.unknown} aria-label={STATUS_LABEL[status] || "Unknown"} style={{ flexShrink: 0 }} />;
 }
 
-function TestRow({ runId, test }) {
+/** Steps, attachments and error of one test, loaded when its row is opened. */
+function TestDetail({ runId, test }) {
   const { t, status } = useColors();
+  const [detail, setDetail] = useState(null);
+  const [error, setError] = useState(false);
+  const [viewing, setViewing] = useState(null);
   const failing = test.status === "failed" || test.status === "broken";
-  const [open, setOpen] = useState(failing);
-  const [viewing, setViewing] = useState(null); // index into test.attachments
+  const version = `${test.status}|${test.stop}`;
+
+  useEffect(() => {
+    let alive = true;
+    setError(false);
+    getLiveTest(runId, test.uuid)
+      .then(({ data }) => alive && setDetail(data))
+      .catch(() => alive && setError(true));
+    return () => {
+      alive = false;
+    };
+  }, [runId, test.uuid, version]);
+
+  const items = useMemo(() => (detail ? allAttachments(detail) : []), [detail]);
+  if (error) return <div style={{ padding: "0 20px 16px 48px", color: t.fail, fontSize: 14 }}>The details could not be loaded.</div>;
+  if (!detail) return <div style={{ padding: "0 20px 16px 48px", color: t.txtMut, fontSize: 14 }}>Loading details…</div>;
+
+  const openAttachment = (att) => {
+    const i = items.findIndex((x) => x.source === att.source);
+    setViewing(i >= 0 ? i : null);
+  };
+  const media = (detail.attachments || []).filter((x) => ["image", "video", "trace"].includes(kindOf(x)));
+  const otherTestAtts = (detail.attachments || []).filter((x) => !media.includes(x));
+
+  return (
+    <div style={{ padding: "0 20px 18px 48px", display: "flex", flexDirection: "column", gap: 12 }}>
+      {detail.message && (
+        <pre style={{ margin: 0, padding: 12, borderRadius: 10, whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontFamily: "'Geist Mono Variable', monospace", fontSize: 13, border: `1.5px solid ${failing ? status.failed : t.bdr}`, color: failing ? status.failed : t.txtSub }}>
+          {detail.message}
+        </pre>
+      )}
+      {detail.steps?.length > 0 && <StepTree runId={runId} steps={detail.steps} onOpen={openAttachment} />}
+      {(media.length > 0 || otherTestAtts.length > 0) && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: t.txtMut }}>Attachments</span>
+          {media.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-start" }}>
+              {media.map((x, i) => (
+                <EvidenceThumb key={`${x.source}-${i}`} runId={runId} a={x} onOpen={() => openAttachment(x)} />
+              ))}
+            </div>
+          )}
+          {otherTestAtts.length > 0 && (
+            <ul style={{ margin: 0, padding: 0 }}>
+              {otherTestAtts.map((x, i) => (
+                <AttachmentRow key={`${x.source}-${i}`} runId={runId} a={x} onOpen={openAttachment} />
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {detail.trace && (
+        <details>
+          <summary style={{ cursor: "pointer", fontSize: 14, fontWeight: 600 }}>Stack trace</summary>
+          <pre style={{ margin: "8px 0 0", padding: 12, borderRadius: 10, whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontFamily: "'Geist Mono Variable', monospace", fontSize: 12, border: `1.5px solid ${t.bdr}` }}>{detail.trace}</pre>
+        </details>
+      )}
+      {viewing !== null && items[viewing] && (
+        <EvidenceModal runId={runId} items={items} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} />
+      )}
+    </div>
+  );
+}
+
+function TestRow({ runId, test }) {
+  const { t } = useColors();
+  const [open, setOpen] = useState(false);
   const ms = test.start && test.stop ? test.stop - test.start : null;
 
   return (
@@ -64,42 +199,7 @@ function TestRow({ runId, test }) {
         </span>
         {ms != null && <span style={{ fontSize: 13, color: t.txtMut, fontVariantNumeric: "tabular-nums" }}>{duration(ms)}</span>}
       </button>
-
-      {open && (
-        <div style={{ padding: "0 20px 18px 62px", display: "flex", flexDirection: "column", gap: 14 }}>
-          {test.message && (
-            <pre style={{ margin: 0, padding: 12, borderRadius: 10, whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontFamily: "'Geist Mono Variable', monospace", fontSize: 13, border: `1.5px solid ${failing ? status.failed : t.bdr}`, color: failing ? status.failed : t.txtSub }}>
-              {test.message}
-            </pre>
-          )}
-          {test.steps.length > 0 && (
-            <ol style={{ margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 }}>
-              {test.steps.map((s, i) => (
-                <li key={i} style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 14, paddingLeft: s.depth * 16, listStyle: "none" }}>
-                  <StatusIcon status={s.status} size={14} />
-                  <span style={{ overflowWrap: "anywhere" }}>{s.name}</span>
-                </li>
-              ))}
-            </ol>
-          )}
-          {test.attachments.length > 0 && (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-start" }}>
-              {test.attachments.map((a, i) => (
-                <EvidenceThumb key={`${a.source}-${i}`} runId={runId} a={a} onOpen={() => setViewing(i)} />
-              ))}
-            </div>
-          )}
-          {test.trace && (
-            <details>
-              <summary style={{ cursor: "pointer", fontSize: 14, fontWeight: 600 }}>Stack trace</summary>
-              <pre style={{ margin: "8px 0 0", padding: 12, borderRadius: 10, whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontFamily: "'Geist Mono Variable', monospace", fontSize: 12, border: `1.5px solid ${t.bdr}` }}>{test.trace}</pre>
-            </details>
-          )}
-        </div>
-      )}
-      {viewing !== null && test.attachments[viewing] && (
-        <EvidenceModal runId={runId} items={test.attachments} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} />
-      )}
+      {open && <TestDetail runId={runId} test={test} />}
     </li>
   );
 }
@@ -116,18 +216,64 @@ function Elapsed({ run }) {
   return <>{duration(Math.max(0, end - new Date(run.started_at).getTime()))}</>;
 }
 
+/** Loads the next page when the end of the list scrolls into view. */
+function LoadMore({ list }) {
+  const { t } = useColors();
+  const ref = useRef(null);
+  const { done, loading, error, loadMore } = list;
+
+  useEffect(() => {
+    if (done || error || !ref.current) return;
+    const io = new IntersectionObserver((entries) => entries[0].isIntersecting && loadMore(), { rootMargin: "600px 0px" });
+    io.observe(ref.current);
+    return () => io.disconnect();
+  }, [done, error, loadMore, list.items.length]);
+
+  const row = { padding: "16px 20px", fontSize: 14, color: t.txtMut, textAlign: "center", listStyle: "none" };
+  if (error) {
+    return (
+      <li style={row}>
+        Could not load more tests.{" "}
+        <button type="button" onClick={loadMore} style={{ border: "none", background: "none", color: t.acc, cursor: "pointer", fontFamily: "inherit", fontSize: 14, fontWeight: 600 }}>
+          Try again
+        </button>
+      </li>
+    );
+  }
+  if (done) return list.items.length > PAGE_SIZE ? <li style={row}>All {list.total} tests shown</li> : null;
+  return (
+    <li ref={ref} style={row} aria-busy={loading}>
+      <span className="live-loader" aria-hidden /> Loading more tests…
+    </li>
+  );
+}
+
 export default function LiveRunPage() {
   const { id } = useParams();
   const { t, dark } = useColors();
-  const [state, dispatch] = useReducer(reducer, { loaded: false, run: null, tests: new Map(), counts: {}, reportId: null, missing: false });
+  const [state, dispatch] = useReducer(runReducer, { loaded: false, run: null, counts: {}, reportId: null, missing: false });
   const [filter, setFilter] = useState("all");
+  const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
   const [reconnecting, setReconnecting] = useState(false);
+  const list = useLiveTests(id, filter, query);
+  const onLiveTest = useRef(list.onLiveTest);
+  onLiveTest.current = list.onLiveTest;
+
+  // the name search is sent to the server a moment after typing stops
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(search), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   useEffect(() => {
     const source = new EventSource(`/api/live/${id}/events`);
     const on = (name, fn) => source.addEventListener(name, (e) => fn(JSON.parse(e.data)));
-    on("snapshot", (s) => dispatch({ type: "snapshot", run: s.run, tests: s.tests }));
-    on("test", (m) => dispatch({ type: "test", test: m.test, counts: m.counts }));
+    on("snapshot", (s) => dispatch({ type: "snapshot", run: s.run }));
+    on("test", (m) => {
+      dispatch({ type: "counts", counts: m.counts });
+      onLiveTest.current(m.test);
+    });
     on("finished", (m) => dispatch({ type: "finished", run: m.run }));
     on("report", (m) => dispatch({ type: "report", reportId: m.report_id }));
     source.onopen = () => setReconnecting(false);
@@ -137,14 +283,6 @@ export default function LiveRunPage() {
     };
     return () => source.close();
   }, [id]);
-
-  const tests = useMemo(
-    () =>
-      [...state.tests.values()]
-        .filter((x) => filter === "all" || x.status === filter)
-        .sort((a, b) => (b.stop || b.start || 0) - (a.stop || a.start || 0)),
-    [state.tests, filter],
-  );
 
   const back = (
     <Link to="/live" style={{ display: "inline-flex", alignItems: "center", gap: 6, color: t.txtSub, fontSize: 14, fontWeight: 600, textDecoration: "none", marginBottom: 16 }}>
@@ -183,6 +321,13 @@ export default function LiveRunPage() {
     );
   }
 
+  const searching = Boolean(query.trim());
+  const emptyText = searching || filter !== "all"
+    ? { title: "No tests match", body: "Try another name or status. New results that match show up here on their own." }
+    : run.status === "running"
+      ? { title: "Waiting for the first test to finish", body: "Results show up here one by one while the tests run. No need to refresh." }
+      : { title: "No tests were reported", body: "This run ended without any results." };
+
   return (
     <PageShell
       title={run.name}
@@ -192,6 +337,12 @@ export default function LiveRunPage() {
         </>
       }
     >
+      <style>{`
+        @keyframes liveSpin { to { transform: rotate(360deg); } }
+        .live-loader { display: inline-block; width: 14px; height: 14px; margin-right: 8px; vertical-align: -2px; border-radius: 50%;
+          border: 2px solid ${t.bdr}; border-top-color: ${t.acc}; animation: liveSpin .8s linear infinite; }
+        @media (prefers-reduced-motion: reduce) { .live-loader { animation-duration: 2.4s; } }
+      `}</style>
       {back}
 
       {reconnecting && run.status === "running" && (
@@ -207,32 +358,66 @@ export default function LiveRunPage() {
         <Counts counts={counts} />
       </Card>
 
-      <div role="group" aria-label="Filter by result" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
-        {["all", ...STATUS_KEYS.filter((k) => counts[k])].map((k) => {
-          const on = filter === k;
-          return (
-            <button
-              key={k}
-              aria-pressed={on}
-              onClick={() => setFilter(k)}
-              style={{ padding: "9px 14px", borderRadius: 10, fontFamily: "inherit", fontSize: 14, fontWeight: 600, cursor: "pointer", border: `1.5px solid ${on ? t.acc : t.bdr}`, background: on ? (dark ? "#10244a" : "#eff6ff") : t.inputBg, color: on ? t.acc : t.txtSub }}
-            >
-              {k === "all" ? "All" : STATUS_LABEL[k]} <span style={{ fontVariantNumeric: "tabular-nums" }}>{k === "all" ? counts.total ?? 0 : counts[k]}</span>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12, alignItems: "center" }}>
+        <label style={{ position: "relative", flex: "1 1 260px", maxWidth: 420 }}>
+          <span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Search tests by name</span>
+          <FiSearch size={15} aria-hidden style={{ position: "absolute", left: 12, top: 12, color: t.txtMut }} />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search tests by name"
+            style={{ width: "100%", boxSizing: "border-box", padding: "9px 34px 9px 34px", borderRadius: 10, border: `1.5px solid ${t.bdr}`, background: t.inputBg, color: t.txtMain, fontFamily: "inherit", fontSize: 14 }}
+          />
+          {search && (
+            <button type="button" aria-label="Clear search" onClick={() => setSearch("")} style={{ position: "absolute", right: 6, top: 6, width: 26, height: 26, border: "none", background: "none", color: t.txtMut, cursor: "pointer" }}>
+              <FiX size={14} aria-hidden />
             </button>
-          );
-        })}
+          )}
+        </label>
+        <div role="group" aria-label="Filter by result" style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+          {["all", ...STATUS_KEYS.filter((k) => counts[k])].map((k) => {
+            const on = filter === k;
+            return (
+              <button
+                key={k}
+                aria-pressed={on}
+                onClick={() => setFilter(k)}
+                style={{ padding: "9px 14px", borderRadius: 10, fontFamily: "inherit", fontSize: 14, fontWeight: 600, cursor: "pointer", border: `1.5px solid ${on ? t.acc : t.bdr}`, background: on ? (dark ? "#10244a" : "#eff6ff") : t.inputBg, color: on ? t.acc : t.txtSub }}
+              >
+                {k === "all" ? "All" : STATUS_LABEL[k]} <span style={{ fontVariantNumeric: "tabular-nums" }}>{k === "all" ? counts.total ?? 0 : counts[k]}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {tests.length === 0 ? (
-        <Empty title={run.status === "running" ? "Waiting for the first test to finish" : "No tests were reported"}>
-          {run.status === "running" ? "Results show up here one by one while the tests run. No need to refresh." : "This run ended without any results."}
-        </Empty>
+      {searching && !list.loading && (
+        <p aria-live="polite" style={{ margin: "0 0 10px", fontSize: 13, color: t.txtMut }}>
+          {list.total} {list.total === 1 ? "test matches" : "tests match"} “{query.trim()}”
+        </p>
+      )}
+
+      {list.items.length === 0 && list.loading ? (
+        <Card style={{ padding: 24, color: t.txtMut, fontSize: 14 }}>
+          <span className="live-loader" aria-hidden /> Loading tests…
+        </Card>
+      ) : list.items.length === 0 && list.error ? (
+        <Card style={{ padding: 24, fontSize: 14, color: t.fail }}>
+          The tests could not be loaded.{" "}
+          <button type="button" onClick={list.retry} style={{ border: "none", background: "none", color: t.acc, cursor: "pointer", fontFamily: "inherit", fontSize: 14, fontWeight: 600 }}>
+            Try again
+          </button>
+        </Card>
+      ) : list.items.length === 0 ? (
+        <Empty title={emptyText.title}>{emptyText.body}</Empty>
       ) : (
         <Card>
           <ul aria-live="polite" style={{ margin: 0, padding: 0 }}>
-            {tests.map((x) => (
+            {list.items.map((x) => (
               <TestRow key={x.uuid} runId={id} test={x} />
             ))}
+            <LoadMore list={list} />
           </ul>
         </Card>
       )}

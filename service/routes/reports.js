@@ -52,9 +52,12 @@ router.get("/live", live.listRuns);
 router.get("/live/stream", live.streamList);
 router.get("/live/:id", live.getRun);
 router.get("/live/:id/events", live.streamRun);
+router.get("/live/:id/tests", live.listTests);
+router.get("/live/:id/tests/:uuid", live.getTest);
 router.put("/live/:id/files/:name", live.putFile);
 router.get("/live/:id/files/:name", live.getFile);
 router.post("/live/:id/finish", live.finishRun);
+router.post("/live/:id/heartbeat", live.heartbeat);
 router.delete("/live/:id", live.deleteRun);
 
 router.patch("/report/:id", changeReportName);

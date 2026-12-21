@@ -4,7 +4,8 @@ const { v4: uuidv4 } = require("uuid");
 const pool = require("../db/db");
 const { dirs, liveDir, rmQuiet } = require("./storage");
 
-const STALE_MINUTES = 15; // running run with no traffic for this long becomes "aborted"
+const STALE_MINUTES = 15; // running run with no traffic for this long becomes "aborted" (clients without heartbeat)
+const HEARTBEAT_STALE_SECONDS = 120; // clients that send a heartbeat (every 30 s): a missing one means the job is gone
 const KEEP_HOURS = 24; // finished runs without an uploaded report are kept this long
 
 // runId -> Map(testUuid -> summary)
@@ -34,6 +35,7 @@ async function migrate() {
           finished_at TIMESTAMP,
           report_id   UUID
         );`);
+      await pool.query("ALTER TABLE live_runs ADD COLUMN IF NOT EXISTS heartbeat_at TIMESTAMP");
       return;
     } catch (err) {
       if (i === 29) throw err;
@@ -48,11 +50,33 @@ function labelValues(labels, name) {
   return (labels || []).filter((l) => l.name === name).map((l) => l.value);
 }
 
-function flattenSteps(steps, out = [], depth = 0) {
-  for (const s of steps || []) {
-    if (out.length >= 300) break;
-    out.push({ name: s.name, status: s.status, depth });
-    if (depth < 2) flattenSteps(s.steps, out, depth + 1);
+function withSize(a, dir) {
+  let size = null;
+  try {
+    if (dir) size = fs.statSync(path.join(dir, a.source)).size;
+  } catch {
+    /* not uploaded yet */
+  }
+  return { name: a.name, source: a.source, type: a.type, size };
+}
+
+/**
+ * Steps as a tree, like Allure shows them. Allure wraps every attachment in a
+ * step of its own (same name, no status): those are marked `attachment` so the
+ * page shows them as attachment rows under the step that made them.
+ */
+function stepTree(steps, dir, budget, depth = 0) {
+  const out = [];
+  for (const st of steps || []) {
+    if (budget.left <= 0) break;
+    budget.left--;
+    const node = { name: st.name, status: st.status || null, start: st.start || null, stop: st.stop || null };
+    const atts = (st.attachments || []).map((x) => withSize(x, dir));
+    const children = depth < 8 ? stepTree(st.steps, dir, budget, depth + 1) : [];
+    if (atts.length) node.attachments = atts;
+    if (children.length) node.steps = children;
+    if (!st.status && !children.length && atts.length) node.attachment = true;
+    out.push(node);
   }
   return out;
 }
@@ -78,8 +102,8 @@ function mergeAttachments(...lists) {
   return out.slice(0, 100);
 }
 
-function summarize(file, json, hookAttachments = [], hookError = null) {
-  const attachments = mergeAttachments(collectAttachments(json), hookAttachments);
+function summarize(file, json, hookAttachments = [], hookError = null, dir = null) {
+  const attachments = mergeAttachments(json.attachments, hookAttachments).map((x) => withSize(x, dir));
 
   return {
     uuid: json.uuid || file.replace(/-result\.json$/, ""),
@@ -92,7 +116,7 @@ function summarize(file, json, hookAttachments = [], hookError = null) {
     tags: labelValues(json.labels, "tag"),
     message: (json.statusDetails?.message || (hookError && `${hookError.name} hook failed: ${hookError.message}`))?.slice(0, 2000) || null,
     trace: (json.statusDetails?.trace || hookError?.trace)?.slice(0, 4000) || null,
-    steps: flattenSteps(json.steps),
+    steps: stepTree(json.steps, dir, { left: 600 }),
     attachments,
   };
 }
@@ -147,7 +171,7 @@ function loadTests(runId) {
       if (!f.endsWith("-result.json")) continue;
       try {
         const json = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
-        const s = summarize(f, json, fixtures.get(runId)?.get(json.uuid), hookErrors.get(runId)?.get(json.uuid));
+        const s = summarize(f, json, fixtures.get(runId)?.get(json.uuid), hookErrors.get(runId)?.get(json.uuid), dir);
         map.set(s.uuid, s);
       } catch {
         /* partially written file, ignored */
@@ -230,9 +254,45 @@ async function listRuns() {
     `SELECT * FROM live_runs
       WHERE status = 'running'
       ORDER BY started_at DESC
-      LIMIT 50`,
+      LIMIT 500`,
   );
   return rows.map(withCounts);
+}
+
+/** What the run page list needs for one row. Steps and attachments load when a row is opened. */
+function light(t) {
+  return { uuid: t.uuid, name: t.name, status: t.status, start: t.start, stop: t.stop, feature: t.feature };
+}
+
+const byNewest = (a, b) => (b.stop || b.start || 0) - (a.stop || a.start || 0) || (a.uuid < b.uuid ? -1 : 1);
+
+/** One page of tests, newest first, filtered by status and by name. */
+async function listTests(id, { offset = 0, limit = 50, status = "", q = "" } = {}) {
+  const run = await getRun(id);
+  if (!run) return null;
+  const map = loadTests(id);
+  const needle = String(q || "").trim().toLowerCase();
+  let rows = [...map.values()];
+  if (status && status !== "all") rows = rows.filter((t) => t.status === status);
+  if (needle) rows = rows.filter((t) => (t.name || "").toLowerCase().includes(needle) || (t.feature || "").toLowerCase().includes(needle));
+  rows.sort(byNewest);
+  const size = Math.min(Math.max(Number(limit) || 50, 1), 200);
+  const from = Math.max(Number(offset) || 0, 0);
+  return { total: rows.length, offset: from, tests: rows.slice(from, from + size).map(light), counts: counts(map) };
+}
+
+/** Everything about one test: steps, attachments, error. */
+async function getTest(id, uuid) {
+  const run = await getRun(id);
+  if (!run) return null;
+  return loadTests(id).get(uuid) || null;
+}
+
+/** The run with its counts, without the tests (first message of the run page). */
+async function runInfo(id) {
+  const run = await getRun(id);
+  if (!run) return null;
+  return { run: { ...run, counts: counts(loadTests(id)) } };
 }
 
 async function snapshot(id) {
@@ -260,13 +320,13 @@ async function onFile(runId, filename) {
     for (const child of readContainer(runId, container)) {
       const known = map.get(child);
       if (!known) continue; // the result file arrives later and picks the attachments up
-      known.attachments = mergeAttachments(known.attachments, fixtures.get(runId)?.get(child));
+      known.attachments = mergeAttachments(known.attachments, fixtures.get(runId)?.get(child)).map((x) => withSize(x, liveDir(runId)));
       const err = hookErrors.get(runId)?.get(child);
       if (err && !known.message) {
         known.message = `${err.name} hook failed: ${err.message}`.slice(0, 2000);
         known.trace = err.trace?.slice(0, 4000) || known.trace;
       }
-      publishRun(runId, "test", { test: known, counts: counts(map) });
+      publishRun(runId, "test", { test: light(known), counts: counts(map) });
     }
     return;
   }
@@ -280,11 +340,20 @@ async function onFile(runId, filename) {
     return;
   }
   const map = loadTests(runId);
-  const s = summarize(filename, json, fixtures.get(runId)?.get(json.uuid), hookErrors.get(runId)?.get(json.uuid));
+  const s = summarize(filename, json, fixtures.get(runId)?.get(json.uuid), hookErrors.get(runId)?.get(json.uuid), liveDir(runId));
   map.set(s.uuid, s);
   const c = counts(map);
-  publishRun(runId, "test", { test: s, counts: c });
+  publishRun(runId, "test", { test: light(s), counts: c });
   publishList("counts", { id: runId, counts: c });
+}
+
+/** The client is still running. Returns false when the run is not running anymore. */
+async function heartbeat(id) {
+  const { rows } = await pool.query(
+    "UPDATE live_runs SET heartbeat_at = NOW() WHERE id = $1 AND status = 'running' RETURNING id",
+    [id],
+  );
+  return rows.length > 0;
 }
 
 async function finishRun(id, status = "finished") {
@@ -336,8 +405,11 @@ async function housekeeping() {
     const stale = await pool.query(
       `SELECT id FROM live_runs
         WHERE status = 'running'
-          AND updated_at < NOW() - ($1 || ' minutes')::interval`,
-      [String(STALE_MINUTES)],
+          AND (
+            (heartbeat_at IS NULL AND updated_at < NOW() - ($1 || ' minutes')::interval)
+            OR heartbeat_at < NOW() - ($2 || ' seconds')::interval
+          )`,
+      [String(STALE_MINUTES), String(HEARTBEAT_STALE_SECONDS)],
     );
     for (const r of stale.rows) await finishRun(r.id, "aborted");
 
@@ -378,9 +450,13 @@ module.exports = {
   createRun,
   listRuns,
   snapshot,
+  runInfo,
+  listTests,
+  getTest,
   getRun,
   onFile,
   finishRun,
+  heartbeat,
   attachReport,
   deleteRun,
   subscribeRun,
